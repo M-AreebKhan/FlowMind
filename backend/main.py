@@ -192,11 +192,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Allow the permanent production site and this project's Vercel preview URLs.
+# Keep unrelated domains blocked; do not use allow_origins=["*"].
 allowed_origins = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
-    "https://flow-mind-xl.vercel.app",
-    "https://flow-mind-2tso.vercel.app",
+    "https://flow-mind-xi.vercel.app",
 ]
 
 frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
@@ -206,6 +207,7 @@ if frontend_url and frontend_url not in allowed_origins:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    allow_origin_regex=r"^https://flow-mind-[a-z0-9]+-m-areebkhan\.vercel\.app$",
     allow_methods=["*"],
     allow_headers=["*"],
 )
