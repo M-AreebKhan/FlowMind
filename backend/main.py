@@ -1,4 +1,4 @@
-
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
@@ -20,12 +20,30 @@ from algorithms import (
 # DATABASE
 # =========================================
 
-DATABASE_URL = "sqlite:///./flowmind.db"
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "sqlite:///./flowmind.db"
+)
+
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgres://", "postgresql+psycopg://", 1
+    )
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False}
+    connect_args=(
+        {"check_same_thread": False}
+        if DATABASE_URL.startswith("sqlite")
+        else {}
+    ),
+    pool_pre_ping=True
 )
+
 
 SessionLocal = sessionmaker(bind=engine)
 
