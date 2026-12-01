@@ -1,12 +1,15 @@
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Literal
 
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, select
+from sqlalchemy import create_engine, Column, Integer, String, DateTime, select, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
 
 from algorithms import (
@@ -15,15 +18,17 @@ from algorithms import (
     TaskBST,
 )
 
+logger = logging.getLogger("flowmind")
 
 # =========================================
-# DATABASE
+# DATABASE: SQLite locally, Neon on Vercel
 # =========================================
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "sqlite:///./flowmind.db"
-)
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+
+# Keep local development easy, but do not use temporary SQLite on Vercel.
+if not DATABASE_URL and not os.getenv("VERCEL"):
+    DATABASE_URL = "sqlite:///./flowmind.db"
 
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace(
@@ -33,19 +38,6 @@ elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace(
         "postgresql://", "postgresql+psycopg://", 1
     )
-
-engine = create_engine(
-    DATABASE_URL,
-    connect_args=(
-        {"check_same_thread": False}
-        if DATABASE_URL.startswith("sqlite")
-        else {}
-    ),
-    pool_pre_ping=True
-)
-
-
-SessionLocal = sessionmaker(bind=engine)
 
 
 class Base(DeclarativeBase):
@@ -64,8 +56,55 @@ class Task(Base):
     due = Column(String(100), default="Not set")
     created_at = Column(
         DateTime,
-        default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+        default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
     )
+
+
+engine = None
+SessionLocal = None
+_db_error = None
+_db_lock = Lock()
+
+
+def initialize_database() -> bool:
+    """Initialize once per running instance; report errors without crashing imports."""
+    global engine, SessionLocal, _db_error
+
+    if SessionLocal is not None:
+        return True
+
+    with _db_lock:
+        if SessionLocal is not None:
+            return True
+
+        if not DATABASE_URL:
+            _db_error = "DATABASE_URL is missing"
+            logger.error("DATABASE_URL has not been set for the backend")
+            return False
+
+        new_engine = None
+        try:
+            connect_args = (
+                {"check_same_thread": False}
+                if DATABASE_URL.startswith("sqlite")
+                else {}
+            )
+            new_engine = create_engine(
+                DATABASE_URL,
+                connect_args=connect_args,
+                pool_pre_ping=True,
+            )
+            Base.metadata.create_all(bind=new_engine)
+            engine = new_engine
+            SessionLocal = sessionmaker(bind=engine)
+            _db_error = None
+            return True
+        except Exception as error:
+            _db_error = type(error).__name__
+            logger.exception("FlowMind database initialization failed")
+            if new_engine is not None:
+                new_engine.dispose()
+            return False
 
 
 # =========================================
@@ -97,9 +136,7 @@ class DependencyInput(BaseModel):
 
 
 class ScheduleRequest(BaseModel):
-    dependencies: list[DependencyInput] = Field(
-        default_factory=list
-    )
+    dependencies: list[DependencyInput] = Field(default_factory=list)
 
 
 # =========================================
@@ -114,7 +151,7 @@ def record_activity(action: str, task_id: int, title: str):
         "action": action,
         "task_id": task_id,
         "title": title,
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     })
 
 
@@ -132,12 +169,9 @@ def task_to_dict(task: Task) -> dict:
 
 def build_task_bst(db: Session) -> TaskBST:
     tree = TaskBST()
-
     tasks = db.execute(select(Task)).scalars().all()
-
     for task in tasks:
         tree.insert(task_to_dict(task))
-
     return tree
 
 
@@ -147,7 +181,7 @@ def build_task_bst(db: Session) -> TaskBST:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    initialize_database()
     yield
 
 
@@ -155,20 +189,36 @@ app = FastAPI(
     title="FlowMind API",
     description="Smart Workflow & Task Optimization System",
     version="1.1.0",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
+
+allowed_origins = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://flow-mind-xl.vercel.app",
+    "https://flow-mind-2tso.vercel.app",
+]
+
+frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+if frontend_url and frontend_url not in allowed_origins:
+    allowed_origins.append(frontend_url)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
 def get_db():
-    db = SessionLocal()
+    if not initialize_database():
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable. Check backend runtime logs.",
+        )
 
+    db = SessionLocal()
     try:
         yield db
     finally:
@@ -183,13 +233,36 @@ def get_db():
 def home():
     return {
         "message": "FlowMind Backend is Running!",
-        "status": "success"
+        "status": "success",
     }
 
 
 @app.get("/health")
 def health():
-    return {"status": "healthy"}
+    if not initialize_database():
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "degraded",
+                "database": "unavailable",
+                "error_type": _db_error,
+            },
+        )
+
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        return {"status": "healthy", "database": "connected"}
+    except Exception as error:
+        logger.exception("FlowMind database health check failed")
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "degraded",
+                "database": "unavailable",
+                "error_type": type(error).__name__,
+            },
+        )
 
 
 # =========================================
@@ -204,22 +277,16 @@ def get_tasks(db: Session = Depends(get_db)):
 @app.post("/tasks", response_model=TaskResponse, status_code=201)
 def create_task(data: TaskCreate, db: Session = Depends(get_db)):
     if not data.title.strip():
-        raise HTTPException(
-            status_code=422,
-            detail="Task title cannot be empty"
-        )
+        raise HTTPException(status_code=422, detail="Task title cannot be empty")
 
     values = data.model_dump()
     values["title"] = data.title.strip()
-
     task = Task(**values)
 
     db.add(task)
     db.commit()
     db.refresh(task)
-
     record_activity("Created", task.id, task.title)
-
     return task
 
 
@@ -227,46 +294,29 @@ def create_task(data: TaskCreate, db: Session = Depends(get_db)):
 def update_task_status(
     task_id: int,
     data: TaskStatusUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     task = db.get(Task, task_id)
-
     if task is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Task not found"
-        )
+        raise HTTPException(status_code=404, detail="Task not found")
 
     task.status = data.status
     db.commit()
     db.refresh(task)
-
-    record_activity(
-        f"Status changed to {data.status}",
-        task.id,
-        task.title
-    )
-
+    record_activity(f"Status changed to {data.status}", task.id, task.title)
     return task
 
 
 @app.delete("/tasks/{task_id}")
 def delete_task(task_id: int, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
-
     if task is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Task not found"
-        )
+        raise HTTPException(status_code=404, detail="Task not found")
 
     title = task.title
-
     db.delete(task)
     db.commit()
-
     record_activity("Deleted", task_id, title)
-
     return {"message": "Task deleted successfully"}
 
 
@@ -277,7 +327,7 @@ def delete_task(task_id: int, db: Session = Depends(get_db)):
 @app.post("/smart-schedule")
 def generate_smart_schedule(
     request: ScheduleRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     database_tasks = db.execute(
         select(Task).where(Task.status != "Completed")
@@ -292,7 +342,6 @@ def generate_smart_schedule(
         }
         for task in database_tasks
     ]
-
     dependencies = [
         dependency.model_dump()
         for dependency in request.dependencies
@@ -301,10 +350,7 @@ def generate_smart_schedule(
     try:
         return smart_schedule(tasks, dependencies)
     except ValueError as error:
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 # =========================================
@@ -316,7 +362,7 @@ def get_activity_history():
     return {
         "data_structure": "Custom Singly Linked List",
         "total_activities": len(activity_history),
-        "activities": activity_history.to_list()
+        "activities": activity_history.to_list(),
     }
 
 
@@ -325,24 +371,17 @@ def get_activity_history():
 # =========================================
 
 @app.get("/bst/search/{task_id}")
-def search_task_with_bst(
-    task_id: int,
-    db: Session = Depends(get_db)
-):
+def search_task_with_bst(task_id: int, db: Session = Depends(get_db)):
     tree = build_task_bst(db)
     result = tree.search(task_id)
-
     if result is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Task not found in BST"
-        )
+        raise HTTPException(status_code=404, detail="Task not found in BST")
 
     return {
         "data_structure": "Binary Search Tree",
         "search_key": task_id,
         "found": True,
-        "task": result
+        "task": result,
     }
 
 
@@ -350,10 +389,9 @@ def search_task_with_bst(
 def get_bst_inorder(db: Session = Depends(get_db)):
     tree = build_task_bst(db)
     tasks = tree.inorder()
-
     return {
         "data_structure": "Binary Search Tree",
         "traversal": "Inorder",
         "total_tasks": len(tasks),
-        "tasks": tasks
+        "tasks": tasks,
     }
