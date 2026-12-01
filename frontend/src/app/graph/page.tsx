@@ -1,5 +1,6 @@
 
-"use client";
+"use client"; 
+import { Position } from "@xyflow/react";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -148,8 +149,8 @@ function makeNodes(tasks: Task[]): Node[] {
         textAlign: "center",
         boxShadow: "0 8px 25px rgba(0,0,0,0.25)",
       },
-      sourcePosition: "right" as const,
-      targetPosition: "left" as const,
+      sourcePosition: Position.Right,
+targetPosition: Position.Left,
     };
   });
 }
