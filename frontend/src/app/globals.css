@@ -1,26 +1,116 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* ------------------------------------------------------------------
+   FlowMind dark theme
+   These colours become Tailwind classes (bg-canvas, bg-panel,
+   bg-raised, border-line, ...), so every page uses the same palette.
+   ------------------------------------------------------------------ */
+@theme {
+  --color-canvas: #0a0c12; /* page background */
+  --color-panel: #11141c; /* cards and sidebar */
+  --color-raised: #171b26; /* inputs, rows and boxes inside cards */
+  --color-line: rgb(255 255 255 / 0.075); /* borders and dividers */
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+:root {
+  color-scheme: dark; /* dark scrollbars, date pickers and dropdown lists */
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background:
+    radial-gradient(900px 420px at 75% -120px, rgb(124 58 237 / 0.09), transparent 70%),
+    var(--color-canvas);
+  background-attachment: fixed;
+}
+
+::selection {
+  background: rgb(139 92 246 / 0.35);
+  color: #fff;
+}
+
+select option {
+  background: var(--color-panel);
+  color: #e2e8f0;
+}
+
+/* Notification pop-up */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-in {
+  animation: toast-in 180ms ease-out;
+}
+
+/* Row found by the BST search */
+@keyframes found-flash {
+  0%,
+  60% {
+    background-color: rgb(139 92 246 / 0.16);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.found-flash {
+  animation: found-flash 4s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-in,
+  .found-flash {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------
+   React Flow (the graph on the Workflow page) in FlowMind colours.
+   React Flow reads these variables before its own defaults.
+   ------------------------------------------------------------------ */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: #a78bfa;
+  --xy-connectionline-stroke: #a78bfa;
+  --xy-connectionline-stroke-width: 2;
+  --xy-handle-background-color: #8b5cf6;
+  --xy-handle-border-color: #11141c;
+  --xy-minimap-background-color: #11141c;
+  --xy-minimap-mask-background-color: rgb(10 12 18 / 0.72);
+  --xy-controls-button-background-color: #171b26;
+  --xy-controls-button-background-color-hover: #222838;
+  --xy-controls-button-color: #cbd5e1;
+  --xy-controls-button-color-hover: #ffffff;
+  --xy-controls-button-border-color: rgb(255 255 255 / 0.07);
+  --xy-controls-box-shadow: none;
+}
+
+/* Bigger connection dots, so they are easy to grab */
+.react-flow .react-flow__handle {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+
+.react-flow .react-flow__handle:hover {
+  background-color: #c4b5fd;
+}
+
+.react-flow .react-flow__controls,
+.react-flow .react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: 10px;
 }

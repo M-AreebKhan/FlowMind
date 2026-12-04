@@ -22,6 +22,18 @@ FlowMind is a full-stack workflow management application designed to streamline 
 - Cloud-hosted PostgreSQL database
 - Responsive user interface
 
+## 🧭 How to Use FlowMind
+
+The app has three pages, in the order you use them:
+
+| Page | What you do there |
+|---|---|
+| **Dashboard** | See how FlowMind works (3 steps), task counts, progress, recent tasks and the activity feed |
+| **Tasks** | Create tasks, move them from Pending → In Progress → Completed, delete them, and find any task by ID |
+| **Workflow** | 1. Connect tasks with arrows ("A must finish before B") → 2. Generate the plan → 3. Follow the order |
+
+If two tasks wait for each other (a loop), the scheduler detects the cycle and marks those tasks red on the graph. Press **Undo** to go back.
+
 ## 🛠️ Tech Stack
 
 | Layer | Technologies |
@@ -38,16 +50,23 @@ FlowMind is a full-stack workflow management application designed to streamline 
 
 ## 🧠 Data Structures & Algorithms
 
-| Data Structure / Algorithm | Implementation |
-|---|---|
-| Graph | Task dependency modeling |
-| Adjacency List | Graph representation |
-| Topological Sort | Valid task execution order |
-| Min Heap | Priority-based task scheduling |
-| Cycle Detection | Invalid workflow detection |
-| Stack | Undo functionality |
-| Singly Linked List | Activity history |
-| Binary Search Tree | Task searching and traversal |
+| Data Structure / Algorithm | Implementation | Code | Where you see it |
+|---|---|---|---|
+| Graph | Task dependency modeling | `backend/algorithms.py` → `build_graph` | Workflow page, step 1 |
+| Adjacency List | Graph representation | `backend/algorithms.py` → `build_graph` | Workflow page, step 1 |
+| Topological Sort | Valid task execution order (Kahn's algorithm) | `backend/algorithms.py` → `smart_schedule` | Workflow page, step 2 |
+| Min Heap | Priority-based task scheduling | `backend/algorithms.py` → `smart_schedule` | Workflow page, step 3 order |
+| Cycle Detection | Invalid workflow detection | `backend/algorithms.py` → `CircularDependencyError` | Red "In a loop" tasks on the graph |
+| Stack | Undo functionality | `frontend/src/lib/stack.ts` (also `ActionStack` in `algorithms.py`) | Workflow page, **Undo** button |
+| Singly Linked List | Activity history | `backend/algorithms.py` → `ActivityLinkedList` | Dashboard, **Recent activity** |
+| Binary Search Tree | Task searching and traversal (balanced build) | `backend/algorithms.py` → `TaskBST` | Tasks page, **Find a task by ID** (shows the search path) |
+
+Every DSA function in `backend/algorithms.py` has step-by-step comments, examples and its time complexity. Run the self-test to see each one work:
+
+```bash
+cd backend
+python algorithms.py
+```
 
 ## 🏗️ System Architecture
 
@@ -68,16 +87,19 @@ flowchart TD
 ```text
 FlowMind/
 ├── backend/
-│   ├── main.py
-│   ├── algorithms.py
+│   ├── main.py                  # FastAPI routes + database
+│   ├── algorithms.py            # DSA engine (all data structures & algorithms)
 │   └── requirements.txt
 ├── frontend/
 │   ├── public/
 │   ├── src/
-│   │   └── app/
-│   │       ├── graph/
-│   │       ├── scheduler/
-│   │       └── page.tsx
+│   │   ├── app/
+│   │   │   ├── layout.tsx       # wraps every page (sidebar + shared task data)
+│   │   │   ├── page.tsx         # Dashboard
+│   │   │   ├── tasks/           # Tasks page (status, delete, BST search)
+│   │   │   └── workflow/        # Workflow page (graph, undo, smart schedule)
+│   │   ├── components/          # sidebar, task data provider, dialog, UI pieces, graph
+│   │   └── lib/                 # API client, types, stack, graph layout, helpers
 │   └── package.json
 ├── .gitignore
 └── README.md
