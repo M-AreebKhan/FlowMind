@@ -1,3 +1,31 @@
+"""
+FlowMind - FastAPI backend
+==========================
+
+How one request travels through the backend:
+
+    Browser (Next.js frontend)
+        |   HTTP request, e.g.  POST /smart-schedule
+        v
+    main.py (this file)
+        1. FastAPI checks the JSON body against a Pydantic schema
+           (TaskCreate, TaskStatusUpdate, ScheduleRequest, ...).
+        2. get_db() opens a database session
+           (SQLite locally, Neon PostgreSQL when deployed on Vercel).
+        3. The route reads / writes tasks with SQLAlchemy.
+        4. DSA work is handed to algorithms.py:
+              create / status change / delete  ->  ActivityLinkedList.append()
+              GET  /activity-history           ->  ActivityLinkedList.to_list()
+              GET  /bst/search/{task_id}       ->  TaskBST.search_with_path()
+              GET  /bst/inorder                ->  TaskBST.inorder()
+              POST /smart-schedule             ->  smart_schedule()
+                                                   (graph + Kahn's algorithm + min-heap)
+        5. The result goes back to the browser as JSON.
+
+Run locally:   uvicorn main:app --reload
+API docs:      http://127.0.0.1:8000/docs
+"""
+
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -12,9 +40,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, Column, Integer, String, DateTime, select, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
 
+# The DSA engine. Everything algorithm-related lives in algorithms.py.
 from algorithms import (
     smart_schedule,
     ActivityLinkedList,
+    CircularDependencyError,
     TaskBST,
 )
 
@@ -30,6 +60,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 if not DATABASE_URL and not os.getenv("VERCEL"):
     DATABASE_URL = "sqlite:///./flowmind.db"
 
+# SQLAlchemy needs the "postgresql+psycopg://" prefix to use the psycopg driver.
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace(
         "postgres://", "postgresql+psycopg://", 1
@@ -45,6 +76,8 @@ class Base(DeclarativeBase):
 
 
 class Task(Base):
+    """The `tasks` table. One row = one task."""
+
     __tablename__ = "tasks"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -108,7 +141,7 @@ def initialize_database() -> bool:
 
 
 # =========================================
-# SCHEMAS
+# SCHEMAS (shape of the JSON going in and out)
 # =========================================
 
 class TaskCreate(BaseModel):
@@ -131,6 +164,8 @@ class TaskStatusUpdate(BaseModel):
 
 
 class DependencyInput(BaseModel):
+    """One graph edge: task `before` must be finished before task `after`."""
+
     before: int
     after: int
 
@@ -143,10 +178,14 @@ class ScheduleRequest(BaseModel):
 # DSA DATA STRUCTURES
 # =========================================
 
+# DSA 1 - Singly Linked List.
+# One shared list for the whole backend. It lives in memory, so it is empty
+# again after a restart (on Vercel that can happen at any time).
 activity_history = ActivityLinkedList()
 
 
 def record_activity(action: str, task_id: int, title: str):
+    """Append one activity to the linked list. O(1) thanks to the tail pointer."""
     activity_history.append({
         "action": action,
         "task_id": task_id,
@@ -156,6 +195,7 @@ def record_activity(action: str, task_id: int, title: str):
 
 
 def task_to_dict(task: Task) -> dict:
+    """Convert a database row into a plain dict that the DSA code can use."""
     return {
         "id": task.id,
         "title": task.title,
@@ -168,10 +208,17 @@ def task_to_dict(task: Task) -> dict:
 
 
 def build_task_bst(db: Session) -> TaskBST:
+    """
+    DSA 2 - Binary Search Tree.
+
+    1. Load every task sorted by ID (the database does the sorting).
+    2. Build a BALANCED BST from that sorted list (middle task = root).
+       Inserting sorted IDs one by one would create a long chain instead of
+       a tree; see the BST notes in algorithms.py.
+    """
+    tasks = db.execute(select(Task).order_by(Task.id)).scalars().all()
     tree = TaskBST()
-    tasks = db.execute(select(Task)).scalars().all()
-    for task in tasks:
-        tree.insert(task_to_dict(task))
+    tree.build_balanced([task_to_dict(task) for task in tasks])
     return tree
 
 
@@ -188,7 +235,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="FlowMind API",
     description="Smart Workflow & Task Optimization System",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
@@ -214,6 +261,7 @@ app.add_middleware(
 
 
 def get_db():
+    """Give each request its own database session and always close it afterwards."""
     if not initialize_database():
         raise HTTPException(
             status_code=503,
@@ -268,11 +316,13 @@ def health():
 
 
 # =========================================
-# TASK ROUTES
+# TASK ROUTES (create, read, update status, delete)
+# Every change is also recorded in the activity linked list.
 # =========================================
 
 @app.get("/tasks", response_model=list[TaskResponse])
 def get_tasks(db: Session = Depends(get_db)):
+    # Newest tasks first.
     return db.query(Task).order_by(Task.id.desc()).all()
 
 
@@ -287,8 +337,8 @@ def create_task(data: TaskCreate, db: Session = Depends(get_db)):
 
     db.add(task)
     db.commit()
-    db.refresh(task)
-    record_activity("Created", task.id, task.title)
+    db.refresh(task)                                    # loads the new ID from the database
+    record_activity("Created", task.id, task.title)     # DSA 1: linked list append
     return task
 
 
@@ -305,7 +355,7 @@ def update_task_status(
     task.status = data.status
     db.commit()
     db.refresh(task)
-    record_activity(f"Status changed to {data.status}", task.id, task.title)
+    record_activity(f"Status changed to {data.status}", task.id, task.title)   # DSA 1
     return task
 
 
@@ -318,12 +368,12 @@ def delete_task(task_id: int, db: Session = Depends(get_db)):
     title = task.title
     db.delete(task)
     db.commit()
-    record_activity("Deleted", task_id, title)
+    record_activity("Deleted", task_id, title)          # DSA 1
     return {"message": "Task deleted successfully"}
 
 
 # =========================================
-# SMART SCHEDULING
+# SMART SCHEDULING (DSA 4 + 5 + 6)
 # =========================================
 
 @app.post("/smart-schedule")
@@ -331,6 +381,19 @@ def generate_smart_schedule(
     request: ScheduleRequest,
     db: Session = Depends(get_db),
 ):
+    """
+    Build the execution plan for every task that is not Completed yet.
+
+    Request body: {"dependencies": [{"before": 1, "after": 2}, ...]}
+    (the Workflow page stores these connections in the browser and sends them here)
+
+    Flow:
+      1. Load the active tasks (graph vertices) from the database.
+      2. Read the dependencies (graph edges) from the request body.
+      3. smart_schedule() builds the graph, runs Kahn's algorithm with a
+         min-heap (High priority first) and detects cycles.
+    """
+    # 1. Vertices: tasks that still need to be done.
     database_tasks = db.execute(
         select(Task).where(Task.status != "Completed")
     ).scalars().all()
@@ -344,23 +407,38 @@ def generate_smart_schedule(
         }
         for task in database_tasks
     ]
+
+    # 2. Edges: the dependency arrows drawn on the Workflow page.
     dependencies = [
         dependency.model_dump()
         for dependency in request.dependencies
     ]
 
+    # 3. Run the DSA engine.
     try:
         return smart_schedule(tasks, dependencies)
+    except CircularDependencyError as error:
+        # A loop such as A -> B -> A: tell the frontend which tasks are stuck
+        # so it can highlight them on the graph.
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": str(error),
+                "blocked_task_ids": error.blocked_task_ids,
+            },
+        ) from error
     except ValueError as error:
+        # Other invalid input, e.g. a dependency pointing to a missing task.
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 # =========================================
-# LINKED LIST API
+# LINKED LIST API (DSA 1)
 # =========================================
 
 @app.get("/activity-history")
 def get_activity_history():
+    """Walk the linked list from head to tail (oldest activity first)."""
     return {
         "data_structure": "Custom Singly Linked List",
         "total_activities": len(activity_history),
@@ -369,26 +447,46 @@ def get_activity_history():
 
 
 # =========================================
-# BINARY SEARCH TREE API
+# BINARY SEARCH TREE API (DSA 2)
 # =========================================
 
 @app.get("/bst/search/{task_id}")
 def search_task_with_bst(task_id: int, db: Session = Depends(get_db)):
+    """
+    Find one task by ID with the BST.
+
+    Besides the task, the response includes the search `path` (the IDs the
+    search compared with, from the root down), so the frontend can show
+    how the BST search moved through the tree.
+    """
     tree = build_task_bst(db)
-    result = tree.search(task_id)
+    result, path = tree.search_with_path(task_id)
+
     if result is None:
-        raise HTTPException(status_code=404, detail="Task not found in BST")
+        if not path:
+            detail = "The tree is empty. Create a task first."
+        else:
+            visited = " -> ".join(f"#{key}" for key in path)
+            detail = (
+                f"Task #{task_id} not found. "
+                f"The BST checked {len(path)} node(s): {visited}"
+            )
+        raise HTTPException(status_code=404, detail=detail)
 
     return {
         "data_structure": "Binary Search Tree",
         "search_key": task_id,
         "found": True,
         "task": result,
+        "path": path,
+        "comparisons": len(path),
+        "tree_height": tree.height(),
     }
 
 
 @app.get("/bst/inorder")
 def get_bst_inorder(db: Session = Depends(get_db)):
+    """In-order traversal of the BST = all tasks sorted by ID."""
     tree = build_task_bst(db)
     tasks = tree.inorder()
     return {

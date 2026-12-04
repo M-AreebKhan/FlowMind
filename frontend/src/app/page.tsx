@@ -1,908 +1,553 @@
- 
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import type { LucideIcon } from "lucide-react";
 import {
-  Activity,
   ArrowRight,
   Check,
   CheckCircle2,
   Circle,
   Clock3,
-  LayoutDashboard,
+  History,
   ListTodo,
   Loader2,
-  Network,
-  GitBranch,
-  CalendarClock,
   Plus,
-  Search,
+  RefreshCw,
   Sparkles,
   Trash2,
-  X,
+  Workflow,
 } from "lucide-react";
+import { useTasks } from "@/components/TasksProvider";
+import {
+  Alert,
+  Avatar,
+  Card,
+  CardHeader,
+  DsaTag,
+  EmptyState,
+  PriorityBadge,
+  ProgressBar,
+  StatusBadge,
+  button,
+} from "@/components/ui";
+import { api, errorMessage } from "@/lib/api";
+import { useDependencies } from "@/lib/dependency-store";
+import { isOverdue, timeAgo, useNow } from "@/lib/time";
+import type { ActivityHistory, ActivityItem, Task } from "@/lib/types";
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
+// =====================================================================
+// DASHBOARD: welcome + progress, task counts, how FlowMind works,
+// recent tasks and the activity feed (linked list).
+// =====================================================================
 
-type Status = "Pending" | "In Progress" | "Completed";
-type Priority = "High" | "Medium" | "Low";
-type Tab = "Dashboard" | "Tasks" | "Workflows" | "Analytics";
+type Counts = { total: number; open: number; pending: number; inProgress: number; completed: number; overdue: number };
 
-type Task = {
-  id: number;
-  title: string;
-  department: string;
-  assignee: string;
-  priority: Priority;
-  status: Status;
-  due: string;
-};
+export default function DashboardPage() {
+  const { tasks, loading, loadError, revision, refresh, openNewTask } = useTasks();
+  const dependencies = useDependencies();
+  const now = useNow();
 
-type NewTask = {
-  title: string;
-  department: string;
-  assignee: string;
-  priority: Priority;
-  due: string;
-};
+  const [history, setHistory] = useState<ActivityHistory | null>(null);
+  const [historyError, setHistoryError] = useState("");
 
-const navItems: {
-  name: Tab;
-  icon: typeof LayoutDashboard;
-}[] = [
-  { name: "Dashboard", icon: LayoutDashboard },
-  { name: "Tasks", icon: ListTodo },
-  { name: "Workflows", icon: Network },
-  { name: "Analytics", icon: Activity },
-];
-
-const priorityColors: Record<Priority, string> = {
-  High: "border-rose-500/20 bg-rose-500/10 text-rose-400",
-  Medium: "border-amber-500/20 bg-amber-500/10 text-amber-400",
-  Low: "border-sky-500/20 bg-sky-500/10 text-sky-400",
-};
-
-const statusColors: Record<Status, string> = {
-  Pending: "border-slate-500/20 bg-slate-500/10 text-slate-300",
-  "In Progress": "border-violet-500/20 bg-violet-500/10 text-violet-300",
-  Completed: "border-emerald-500/20 bg-emerald-500/10 text-emerald-400",
-};
-
-const emptyForm: NewTask = {
-  title: "",
-  department: "Sales",
-  assignee: "",
-  priority: "Medium",
-  due: "",
-};
-
-async function apiRequest<T>(
-  path: string,
-  options?: RequestInit
-): Promise<T> {
-  let response: Response;
-
-  try {
-    response = await fetch(`${API}${path}`, {
-      ...options,
-      cache: "no-store",
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-      },
-    });
-  } catch {
-    throw new Error(
-      "Cannot connect to backend. Make sure FastAPI is running on port 8000."
-    );
-  }
-
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-
-    try {
-      const data = await response.json();
-      if (typeof data.detail === "string") {
-        message = data.detail;
-      }
-    } catch {
-      // Keep the default error message.
-    }
-
-    throw new Error(message);
-  }
-
-  return response.json() as Promise<T>;
-}
-
-export default function Home() {
-  const [tab, setTab] = useState<Tab>("Dashboard");
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [busyId, setBusyId] = useState<number | null>(null);
-  const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
-  const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState<NewTask>(emptyForm);
-
+  // DSA 1 (Linked List): read the activity history from the backend.
+  // Runs again after every task change, because `revision` goes up.
   useEffect(() => {
     let cancelled = false;
 
-    async function loadTasks() {
+    async function loadHistory() {
       try {
-        const data = await apiRequest<Task[]>("/tasks");
-
+        const data = await api.getActivity();
         if (!cancelled) {
-          setTasks(data);
-          setError("");
+          setHistory(data);
+          setHistoryError("");
         }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Unable to load tasks."
-          );
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
+      } catch (error) {
+        if (!cancelled) setHistoryError(errorMessage(error, "Unable to load activity."));
       }
     }
 
-    void loadTasks();
-
+    void loadHistory();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [revision]);
 
-  const stats = useMemo(
-    () => ({
-      total: tasks.length,
-      completed: tasks.filter((t) => t.status === "Completed").length,
-      active: tasks.filter((t) => t.status === "In Progress").length,
-      pending: tasks.filter((t) => t.status === "Pending").length,
-    }),
+  const counts = useMemo<Counts>(() => {
+    const result = { total: tasks.length, open: 0, pending: 0, inProgress: 0, completed: 0, overdue: 0 };
+    for (const task of tasks) {
+      if (task.status === "Pending") result.pending += 1;
+      if (task.status === "In Progress") result.inProgress += 1;
+      if (task.status === "Completed") result.completed += 1;
+      if (isOverdue(task, now)) result.overdue += 1;
+    }
+    result.open = result.total - result.completed;
+    return result;
+  }, [tasks, now]);
+
+  // Connections count only when both tasks are still open (same rule as the Workflow page).
+  const openIds = useMemo(
+    () => new Set(tasks.filter((task) => task.status !== "Completed").map((task) => task.id)),
     [tasks]
   );
+  const connectionCount = dependencies.filter(
+    (dep) => openIds.has(dep.before) && openIds.has(dep.after)
+  ).length;
 
-  const filteredTasks = useMemo(
-    () =>
-      tasks.filter((task) =>
-        `${task.title} ${task.department} ${task.assignee}`
-          .toLowerCase()
-          .includes(search.toLowerCase())
-      ),
-    [tasks, search]
-  );
-
-  async function addTask(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (!form.title.trim() || saving) return;
-
-    setSaving(true);
-    setError("");
-
-    try {
-      const created = await apiRequest<Task>("/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          title: form.title.trim(),
-          department: form.department,
-          assignee: form.assignee.trim() || "Unassigned",
-          priority: form.priority,
-          due: form.due.trim() || "Not set",
-        }),
-      });
-
-      setTasks((current) => [created, ...current]);
-      setForm(emptyForm);
-      setShowModal(false);
-      setTab("Tasks");
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to create task."
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function changeStatus(task: Task) {
-    if (busyId !== null || task.status === "Completed") return;
-
-    setBusyId(task.id);
-    setError("");
-
-    try {
-      const updated = await apiRequest<Task>(
-        `/tasks/${task.id}/status`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ status: "Completed" }),
-        }
-      );
-
-      setTasks((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item))
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to update task."
-      );
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function deleteTask(task: Task) {
-    if (busyId !== null) return;
-
-    const confirmed = window.confirm(
-      `Delete "${task.title}" permanently?`
-    );
-
-    if (!confirmed) return;
-
-    setBusyId(task.id);
-    setError("");
-
-    try {
-      await apiRequest<{ message: string }>(`/tasks/${task.id}`, {
-        method: "DELETE",
-      });
-
-      setTasks((current) =>
-        current.filter((item) => item.id !== task.id)
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to delete task."
-      );
-    } finally {
-      setBusyId(null);
-    }
-  }
+  // The linked list is stored oldest -> newest; show the newest first.
+  const latestActivity = history ? [...history.activities].reverse().slice(0, 7) : [];
+  const share = (value: number) => (counts.total ? (value / counts.total) * 100 : 0);
 
   return (
-    <div className="min-h-screen bg-[#090b10] text-slate-100">
-      <div className="flex min-h-screen">
-        {/* SIDEBAR */}
-        <aside className="hidden w-64 shrink-0 flex-col border-r border-white/10 bg-[#0d1017] md:flex">
-          <div className="flex h-20 items-center gap-3 px-6">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-600 shadow-lg shadow-violet-600/20">
-              <Network size={22} />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight">
-                FlowMind
-              </h1>
-              <p className="text-[10px] uppercase tracking-[0.22em] text-slate-500">
-                Workspace
-              </p>
-            </div>
-          </div>
-
-          <div className="px-4 pt-6">
-            <p className="mb-3 px-3 text-[11px] font-semibold uppercase tracking-widest text-slate-600">
-              Workspace
-            </p>
-
-            <nav className="space-y-1">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-
-                return (
-                  <button
-                    key={item.name}
-                    onClick={() => setTab(item.name)}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition ${
-                      tab === item.name
-                        ? "bg-violet-500/15 font-medium text-violet-300"
-                        : "text-slate-400 hover:bg-white/5 hover:text-white"
-                    }`}
-                  >
-                    <Icon size={18} />
-                    {item.name}
-
-                    {item.name === "Tasks" && (
-                      <span className="ml-auto rounded-md bg-white/5 px-2 py-0.5 text-xs">
-                        {tasks.length}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              <div className="my-4 border-t border-white/10" />
-              <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-widest text-slate-600">
-                DSA Intelligence
-              </p>
-              <Link href="/scheduler" className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-slate-400 transition hover:bg-violet-500/10 hover:text-violet-300">
-                <CalendarClock size={18} /> Smart Scheduler
-              </Link>
-              <Link href="/graph" className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-slate-400 transition hover:bg-violet-500/10 hover:text-violet-300">
-                <GitBranch size={18} /> Graph Studio
-              </Link>
-            </nav>
-          </div>
-
-          <div className="mt-10 px-4">
-            <div className="rounded-xl border border-white/10 bg-white/[0.025] p-4">
-              <p className="text-xs font-semibold">
-                Operations Workspace
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Connected to SQLite database
-              </p>
-              <div className="mt-4 flex items-center gap-2 text-xs text-emerald-400">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                {error ? "Connection needs attention" : "API connected"}
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-auto p-4">
-            <div className="rounded-2xl border border-violet-500/15 bg-gradient-to-br from-violet-500/10 to-transparent p-4">
-              <Sparkles size={19} className="mb-3 text-violet-400" />
-              <p className="text-sm font-semibold">
-                Work smarter.
-              </p>
-              <p className="mt-1 text-xs leading-5 text-slate-400">
-                Manage tasks with real-time database updates.
-              </p>
-            </div>
-          </div>
-        </aside>
-
-        {/* MAIN CONTENT */}
-        <main className="min-w-0 flex-1">
-          <header className="flex min-h-20 flex-wrap items-center justify-between gap-4 border-b border-white/10 px-5 py-4 lg:px-10">
-            <div>
-              <p className="text-xs text-slate-500">
-                Workspace <span className="mx-2">/</span> {tab}
-              </p>
-              <h2 className="mt-1 text-xl font-semibold">
-                {tab}
-              </h2>
-            </div>
-
-            <button
-              onClick={() => {
-                setError("");
-                setShowModal(true);
-              }}
-              className="flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-violet-500"
-            >
-              <Plus size={17} />
-              New Task
+    <>
+      {loadError && (
+        <Alert
+          tone="error"
+          title="The backend is not reachable"
+          className="mb-6"
+          action={
+            <button type="button" onClick={() => void refresh()} className={button.secondary}>
+              <RefreshCw size={15} />
+              Retry
             </button>
-          </header>
+          }
+        >
+          {loadError}
+        </Alert>
+      )}
 
-          <div className="mx-auto max-w-7xl p-5 lg:p-10">
-            {/* MOBILE NAVIGATION */}
-            <div className="mb-7 flex flex-wrap gap-2 md:hidden">
-              {navItems.map((item) => (
-                <button
-                  key={item.name}
-                  onClick={() => setTab(item.name)}
-                  className={`rounded-lg px-3 py-2 text-xs ${
-                    tab === item.name
-                      ? "bg-violet-600"
-                      : "bg-white/5 text-slate-400"
-                  }`}
-                >
-                  {item.name}
-                </button>
-              ))}
-                <Link href="/scheduler" className="rounded-lg bg-violet-500/15 px-3 py-2 text-xs text-violet-200">Scheduler</Link>
-                <Link href="/graph" className="rounded-lg bg-violet-500/15 px-3 py-2 text-xs text-violet-200">Graph Studio</Link>
-            </div>
+      <Hero counts={counts} loading={loading} now={now} onAddTask={openNewTask} />
 
-            {/* HEADING */}
-            <div className="mb-8">
-              <p className="mb-2 flex items-center gap-2 text-xs font-medium text-violet-400">
-                <Sparkles size={14} />
-                FLOWMIND OPERATIONS
-              </p>
-
-              <h3 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-                {tab === "Dashboard"
-                  ? "Keep work moving."
-                  : tab === "Tasks"
-                  ? "Manage your tasks."
-                  : tab === "Workflows"
-                  ? "Visualize your workflow."
-                  : "Track your progress."}
-              </h3>
-
-              <p className="mt-2 text-sm text-slate-500">
-                Your tasks are now stored in a real SQLite database.
-              </p>
-            </div>
-
-            {/* ERRORS */}
-            {error && (
-              <div className="mb-6 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
-                <strong>Backend error:</strong> {error}
-              </div>
-            )}
-
-            {/* STATS */}
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {[
-                {
-                  label: "Total Tasks",
-                  value: stats.total,
-                  icon: ListTodo,
-                  color: "text-violet-400",
-                  bg: "bg-violet-500/10",
-                },
-                {
-                  label: "In Progress",
-                  value: stats.active,
-                  icon: Clock3,
-                  color: "text-sky-400",
-                  bg: "bg-sky-500/10",
-                },
-                {
-                  label: "Completed",
-                  value: stats.completed,
-                  icon: CheckCircle2,
-                  color: "text-emerald-400",
-                  bg: "bg-emerald-500/10",
-                },
-                {
-                  label: "Pending",
-                  value: stats.pending,
-                  icon: Circle,
-                  color: "text-amber-400",
-                  bg: "bg-amber-500/10",
-                },
-              ].map((stat) => {
-                const Icon = stat.icon;
-
-                return (
-                  <div
-                    key={stat.label}
-                    className="rounded-2xl border border-white/[0.07] bg-[#11151e] p-5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-slate-400">
-                        {stat.label}
-                      </span>
-                      <span className={`rounded-xl p-2.5 ${stat.bg}`}>
-                        <Icon size={18} className={stat.color} />
-                      </span>
-                    </div>
-
-                    <p className="mt-5 text-3xl font-semibold">
-                      {loading
-                        ? "..."
-                        : stat.value.toString().padStart(2, "0")}
-                    </p>
-
-                    <p className="mt-2 text-xs text-slate-500">
-                      Stored in database
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* WORKFLOW PREVIEW */}
-            {tab === "Workflows" ? (
-              <section className="mt-6 rounded-2xl border border-white/[0.07] bg-[#11151e] p-6">
-                <div className="mb-6 flex items-center gap-2">
-                  <Network size={19} className="text-violet-400" />
-                  <h4 className="font-semibold">
-                    Order Fulfillment Workflow
-                  </h4>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  {[
-                    "Order Received",
-                    "Payment Check",
-                    "Packaging",
-                    "Dispatch",
-                  ].map((step, index) => (
-                    <div key={step} className="flex items-center gap-3">
-                      <div className="rounded-xl border border-violet-500/25 bg-violet-500/10 px-4 py-4 text-sm text-violet-200">
-                        <span className="mb-1 block text-[10px] text-violet-400">
-                          STEP {index + 1}
-                        </span>
-                        {step}
-                      </div>
-
-                      {index < 3 && (
-                        <ArrowRight
-                          size={18}
-                          className="text-slate-500"
-                        />
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                <p className="mt-7 text-xs text-slate-400">
-                  Build real task dependencies and generate an optimized execution order using the DSA engine.
-                </p>
-                <div className="mt-5 flex flex-wrap gap-3">
-                  <Link href="/graph" className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-3 text-sm font-medium hover:bg-violet-500">
-                    <GitBranch size={17} /> Open Graph Studio <ArrowRight size={16} />
-                  </Link>
-                  <Link href="/scheduler" className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium hover:bg-white/10">
-                    <CalendarClock size={17} /> Open Smart Scheduler <ArrowRight size={16} />
-                  </Link>
-                </div>
-              </section>
-            ) : (
-              <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_300px]">
-                {/* TASK TABLE */}
-                <section className="min-w-0 overflow-hidden rounded-2xl border border-white/[0.07] bg-[#11151e]">
-                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.07] p-5">
-                    <div>
-                      <h4 className="font-semibold">
-                        {tab === "Analytics"
-                          ? "Task Breakdown"
-                          : "Recent Tasks"}
-                      </h4>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Live data from FastAPI + SQLite
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#0b0e15] px-3 py-2">
-                      <Search size={15} className="text-slate-500" />
-                      <input
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Search tasks..."
-                        className="w-32 bg-transparent text-xs text-white outline-none placeholder:text-slate-600 sm:w-40"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[680px] text-left text-sm">
-                      <thead className="border-b border-white/[0.06] text-[11px] uppercase tracking-wider text-slate-500">
-                        <tr>
-                          <th className="px-5 py-4 font-medium">Task</th>
-                          <th className="px-4 py-4 font-medium">
-                            Priority
-                          </th>
-                          <th className="px-4 py-4 font-medium">
-                            Status
-                          </th>
-                          <th className="px-4 py-4 font-medium">Due</th>
-                          <th className="px-4 py-4 font-medium">
-                            Actions
-                          </th>
-                        </tr>
-                      </thead>
-
-                      <tbody>
-                        {filteredTasks.map((task) => (
-                          <tr
-                            key={task.id}
-                            className="border-b border-white/[0.045] transition hover:bg-white/[0.025]"
-                          >
-                            <td className="px-5 py-4">
-                              <p className="font-medium text-slate-200">
-                                {task.title}
-                              </p>
-                              <p className="mt-1 text-xs text-slate-500">
-                                {task.department} · {task.assignee}
-                              </p>
-                            </td>
-
-                            <td className="px-4 py-4">
-                              <span
-                                className={`rounded-md border px-2.5 py-1 text-xs ${priorityColors[task.priority]}`}
-                              >
-                                {task.priority}
-                              </span>
-                            </td>
-
-                            <td className="px-4 py-4">
-                              <span
-                                className={`rounded-md border px-2.5 py-1 text-xs ${statusColors[task.status]}`}
-                              >
-                                {task.status}
-                              </span>
-                            </td>
-
-                            <td className="px-4 py-4 text-xs text-slate-400">
-                              {task.due}
-                            </td>
-
-                            <td className="px-4 py-4">
-                              <div className="flex items-center gap-2">
-                                <button
-                                  onClick={() => void changeStatus(task)}
-                                  disabled={
-                                    busyId !== null ||
-                                    task.status === "Completed"
-                                  }
-                                  title="Mark completed"
-                                  className="rounded-lg border border-white/10 p-2 text-slate-400 hover:text-emerald-400 disabled:cursor-not-allowed disabled:opacity-30"
-                                >
-                                  {busyId === task.id ? (
-                                    <Loader2
-                                      size={16}
-                                      className="animate-spin"
-                                    />
-                                  ) : (
-                                    <Check size={16} />
-                                  )}
-                                </button>
-
-                                <button
-                                  onClick={() => void deleteTask(task)}
-                                  disabled={busyId !== null}
-                                  title="Delete task"
-                                  className="rounded-lg border border-white/10 p-2 text-slate-400 hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-30"
-                                >
-                                  <Trash2 size={16} />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-
-                    {loading && (
-                      <div className="flex items-center justify-center gap-2 p-10 text-sm text-slate-400">
-                        <Loader2 size={18} className="animate-spin" />
-                        Loading tasks...
-                      </div>
-                    )}
-
-                    {!loading && filteredTasks.length === 0 && (
-                      <p className="p-10 text-center text-sm text-slate-500">
-                        No tasks found. Create your first task.
-                      </p>
-                    )}
-                  </div>
-                </section>
-
-                {/* RIGHT PANEL */}
-                <div className="space-y-6">
-                  <section className="rounded-2xl border border-white/[0.07] bg-[#11151e] p-5">
-                    <div className="flex items-center gap-2">
-                      <Activity
-                        size={18}
-                        className="text-violet-400"
-                      />
-                      <h4 className="font-semibold">
-                        Task Completion
-                      </h4>
-                    </div>
-
-                    <div className="my-7 flex justify-center">
-                      <div
-                        className="flex h-40 w-40 items-center justify-center rounded-full"
-                        style={{
-                          background: `conic-gradient(#8b5cf6 ${
-                            stats.total
-                              ? (stats.completed / stats.total) * 100
-                              : 0
-                          }%, #242936 0)`,
-                        }}
-                      >
-                        <div className="flex h-32 w-32 flex-col items-center justify-center rounded-full bg-[#11151e]">
-                          <p className="text-3xl font-bold">
-                            {stats.total
-                              ? Math.round(
-                                  (stats.completed / stats.total) * 100
-                                )
-                              : 0}
-                            %
-                          </p>
-                          <p className="mt-1 text-xs text-slate-500">
-                            Completed
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex justify-between border-t border-white/[0.06] pt-4 text-xs">
-                      <span className="text-slate-400">
-                        Tasks finished
-                      </span>
-                      <span className="font-semibold">
-                        {stats.completed} / {stats.total}
-                      </span>
-                    </div>
-                  </section>
-
-                  <section className="rounded-2xl border border-white/[0.07] bg-[#11151e] p-5">
-                    <div className="mb-4 flex items-center gap-2">
-                      <Sparkles
-                        size={18}
-                        className="text-violet-400"
-                      />
-                      <h4 className="font-semibold">
-                        Quick Actions
-                      </h4>
-                    </div>
-
-                    <button
-                      onClick={() => setShowModal(true)}
-                      className="mb-2 flex w-full items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.025] px-4 py-3 text-sm text-slate-300 hover:bg-white/5"
-                    >
-                      Create a new task
-                      <Plus size={17} />
-                    </button>
-
-                    <Link href="/scheduler" className="mb-2 flex w-full items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.025] px-4 py-3 text-sm text-slate-300 hover:bg-white/5">
-                      Smart Scheduler <CalendarClock size={17} />
-                    </Link>
-                    <Link href="/graph" className="flex w-full items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.025] px-4 py-3 text-sm text-slate-300 hover:bg-white/5">
-                      Graph Studio <GitBranch size={17} />
-                    </Link>
-                  </section>
-                </div>
-              </div>
-            )}
-
-            <p className="mt-8 text-center text-xs text-slate-600">
-              FlowMind · Smart Workflow & Task Optimization System
-            </p>
-          </div>
-        </main>
+      <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard label="Total tasks" value={counts.total} hint="Everything" icon={ListTodo} tone="brand" share={100} loading={loading} />
+        <StatCard label="Pending" value={counts.pending} hint="Not started yet" icon={Circle} tone="neutral" share={share(counts.pending)} loading={loading} />
+        <StatCard label="In progress" value={counts.inProgress} hint="Being worked on" icon={Clock3} tone="accent" share={share(counts.inProgress)} loading={loading} />
+        <StatCard label="Completed" value={counts.completed} hint="Finished" icon={CheckCircle2} tone="success" share={share(counts.completed)} loading={loading} />
       </div>
 
-      {/* CREATE TASK MODAL */}
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#151923] p-6 shadow-2xl">
-            <div className="mb-6 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-semibold">
-                  Create New Task
-                </h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  This task will be saved to SQLite.
-                </p>
-              </div>
+      <HowItWorks
+        taskCount={counts.total}
+        openCount={counts.open}
+        connectionCount={connectionCount}
+        onAddTask={openNewTask}
+      />
 
-              <button
-                onClick={() => setShowModal(false)}
-                className="rounded-lg p-2 text-slate-400 hover:bg-white/5"
-              >
-                <X size={20} />
-              </button>
-            </div>
+      <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <RecentTasks tasks={tasks.slice(0, 6)} loading={loading} onAddTask={openNewTask} />
+        <ActivityCard history={history} items={latestActivity} error={historyError} now={now} />
+      </div>
+    </>
+  );
+}
 
-            <form onSubmit={(event) => void addTask(event)} className="space-y-4">
-              <div>
-                <label className="mb-2 block text-xs text-slate-400">
-                  Task name
-                </label>
-                <input
-                  required
-                  maxLength={200}
-                  value={form.title}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      title: event.target.value,
-                    }))
-                  }
-                  placeholder="e.g. Verify customer payment"
-                  className="w-full rounded-xl border border-white/10 bg-[#0b0e15] px-4 py-3 text-sm outline-none focus:border-violet-500"
-                />
-              </div>
+// ---------------------------------------------------------------------
+// Hero: welcome message, quick summary and a big progress ring
+// ---------------------------------------------------------------------
 
-              <div>
-                <label className="mb-2 block text-xs text-slate-400">
-                  Department
-                </label>
-                <select
-                  value={form.department}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      department: event.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-white/10 bg-[#0b0e15] px-4 py-3 text-sm outline-none focus:border-violet-500"
-                >
-                  {[
-                    "Sales",
-                    "Finance",
-                    "Warehouse",
-                    "Inventory",
-                    "Logistics",
-                  ].map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                </select>
-              </div>
+function Hero({
+  counts,
+  loading,
+  now,
+  onAddTask,
+}: {
+  counts: Counts;
+  loading: boolean;
+  now: number;
+  onAddTask: () => void;
+}) {
+  const percent = counts.total ? Math.round((counts.completed / counts.total) * 100) : 0;
+  const today = now
+    ? new Date(now).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
+    : "Your workspace";
 
-              <div>
-                <label className="mb-2 block text-xs text-slate-400">
-                  Assignee
-                </label>
-                <input
-                  value={form.assignee}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      assignee: event.target.value,
-                    }))
-                  }
-                  placeholder="e.g. Ali"
-                  className="w-full rounded-xl border border-white/10 bg-[#0b0e15] px-4 py-3 text-sm outline-none focus:border-violet-500"
-                />
-              </div>
+  let headline = "Let's plan your first workflow";
+  if (loading) headline = "Loading your workspace…";
+  else if (counts.total > 0 && counts.open === 0) headline = "Everything is done. Great work!";
+  else if (counts.open > 0) headline = `You have ${counts.open} open task${counts.open === 1 ? "" : "s"}`;
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-2 block text-xs text-slate-400">
-                    Priority
-                  </label>
-                  <select
-                    value={form.priority}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        priority: event.target.value as Priority,
-                      }))
-                    }
-                    className="w-full rounded-xl border border-white/10 bg-[#0b0e15] px-4 py-3 text-sm outline-none focus:border-violet-500"
-                  >
-                    <option>High</option>
-                    <option>Medium</option>
-                    <option>Low</option>
-                  </select>
-                </div>
+  return (
+    <section className="fade-up relative overflow-hidden rounded-3xl border border-line bg-panel/85 p-6 shadow-sm backdrop-blur-sm sm:p-8">
+      {/* Soft gradient shapes in the theme colours */}
+      <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-linear-to-br from-accent to-accent-2 opacity-25 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-32 left-1/3 h-56 w-56 rounded-full bg-accent-2 opacity-10 blur-3xl" />
 
-                <div>
-                  <label className="mb-2 block text-xs text-slate-400">
-                    Due
-                  </label>
-                  <input
-                    value={form.due}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        due: event.target.value,
-                      }))
-                    }
-                    placeholder="Today"
-                    className="w-full rounded-xl border border-white/10 bg-[#0b0e15] px-4 py-3 text-sm outline-none focus:border-violet-500"
-                  />
-                </div>
-              </div>
+      <div className="relative grid items-center gap-8 md:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-fg">{today}</p>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{headline}</h1>
+          <p className="mt-2 max-w-lg text-sm leading-6 text-muted">
+            Add tasks, connect them in the order they must happen, and FlowMind uses graph algorithms to
+            plan the best order to do them in.
+          </p>
 
-              <div className="flex justify-end gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="rounded-xl border border-white/10 px-4 py-2.5 text-sm text-slate-300"
-                >
-                  Cancel
-                </button>
+          <div className="mt-4 flex flex-wrap gap-2 text-xs">
+            <HeroChip label="In progress" value={counts.inProgress} className="bg-accent/12 text-accent-fg" />
+            <HeroChip label="Completed" value={counts.completed} className="bg-success/12 text-success-fg" />
+            <HeroChip
+              label="Overdue"
+              value={counts.overdue}
+              className={counts.overdue ? "bg-danger/12 text-danger-fg" : "bg-fg/[0.06] text-muted"}
+            />
+          </div>
 
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-medium hover:bg-violet-500 disabled:opacity-50"
-                >
-                  {saving && (
-                    <Loader2 size={16} className="animate-spin" />
-                  )}
-                  {saving ? "Saving..." : "Create Task"}
-                </button>
-              </div>
-            </form>
+          <div className="mt-6 flex flex-wrap gap-2">
+            <button type="button" onClick={onAddTask} className={button.primary}>
+              <Plus size={17} />
+              New task
+            </button>
+            <Link href="/workflow" className={button.secondary}>
+              <Sparkles size={16} />
+              Plan my workflow
+            </Link>
           </div>
         </div>
-      )}
+
+        <ProgressRing percent={percent} done={counts.completed} total={counts.total} />
+      </div>
+    </section>
+  );
+}
+
+function HeroChip({ label, value, className }: { label: string; value: number; className: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium ${className}`}>
+      <span className="tabular-nums">{value}</span> {label}
+    </span>
+  );
+}
+
+/** Circle that fills up (in the theme gradient) as tasks are completed. */
+function ProgressRing({ percent, done, total }: { percent: number; done: number; total: number }) {
+  return (
+    <div className="mx-auto flex flex-col items-center md:mx-0">
+      <div
+        className="relative h-40 w-40 rounded-full p-[12px]"
+        style={{
+          background: `conic-gradient(var(--accent), var(--accent-2) ${percent}%, color-mix(in oklab, var(--fg) 8%, transparent) ${percent}%)`,
+        }}
+        role="img"
+        aria-label={`${percent}% of tasks completed`}
+      >
+        <div className="flex h-full w-full flex-col items-center justify-center rounded-full bg-panel">
+          <span className="text-3xl font-semibold tabular-nums tracking-tight text-fg">{percent}%</span>
+          <span className="text-xs text-muted">completed</span>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-muted">
+        <span className="font-semibold tabular-nums text-fg">{done}</span> of{" "}
+        <span className="tabular-nums">{total}</span> tasks finished
+      </p>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Stat cards
+// ---------------------------------------------------------------------
+
+const statTones = {
+  brand: { tile: "bg-linear-to-br from-accent to-accent-2 text-on-accent shadow-md shadow-accent/30", bar: "accent" },
+  neutral: { tile: "bg-fg/[0.07] text-fg-soft", bar: "muted" },
+  accent: { tile: "bg-accent/15 text-accent-fg", bar: "accent" },
+  success: { tile: "bg-success/15 text-success-fg", bar: "success" },
+} as const;
+
+function StatCard({
+  label,
+  value,
+  hint,
+  icon: Icon,
+  tone,
+  share,
+  loading,
+}: {
+  label: string;
+  value: number;
+  hint: string;
+  icon: LucideIcon;
+  tone: keyof typeof statTones;
+  share: number;
+  loading: boolean;
+}) {
+  const style = statTones[tone];
+
+  return (
+    <Card className="group p-5 transition hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lg">
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 truncate text-3xl font-semibold tabular-nums tracking-tight text-fg">
+          {loading ? "–" : value}
+        </p>
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${style.tile}`}>
+          <Icon size={18} />
+        </span>
+      </div>
+      <p className="mt-3 truncate text-sm font-medium text-fg-soft">{label}</p>
+      <p className="mt-0.5 truncate text-xs text-subtle">{hint}</p>
+      <div className="mt-4">
+        <ProgressBar value={loading ? 0 : share} tone={style.bar} />
+      </div>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------
+// "How FlowMind works": the three steps of the app, with live progress.
+// ---------------------------------------------------------------------
+
+function HowItWorks({
+  taskCount,
+  openCount,
+  connectionCount,
+  onAddTask,
+}: {
+  taskCount: number;
+  openCount: number;
+  connectionCount: number;
+  onAddTask: () => void;
+}) {
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  const steps = [
+    {
+      title: "Add your tasks",
+      text: "Give every task a priority: High, Medium or Low.",
+      status: taskCount ? `${plural(taskCount, "task")} added` : "No tasks yet",
+      done: taskCount > 0,
+      dsa: [] as string[],
+      action: (
+        <button type="button" onClick={onAddTask} className={`${button.secondary} h-9 px-3`}>
+          <Plus size={15} />
+          Add task
+        </button>
+      ),
+    },
+    {
+      title: "Connect them",
+      text: "Draw arrows for “this must happen before that”.",
+      status: connectionCount ? plural(connectionCount, "connection") : "No connections yet",
+      done: connectionCount > 0,
+      dsa: ["Directed graph"],
+      action: (
+        <Link href="/workflow" className={`${button.secondary} h-9 px-3`}>
+          Open workflow
+          <ArrowRight size={15} />
+        </Link>
+      ),
+    },
+    {
+      title: "Generate the plan",
+      text: "FlowMind orders your tasks: prerequisites first, then by priority.",
+      status: openCount ? `${plural(openCount, "open task")} to plan` : "Needs open tasks",
+      done: false,
+      dsa: ["Topological sort", "Min-heap"],
+      action: (
+        <Link href="/workflow#generate" className={`${button.primary} h-9 px-3`}>
+          <Sparkles size={15} />
+          Plan
+        </Link>
+      ),
+    },
+  ];
+
+  return (
+    <Card className="mt-6">
+      <CardHeader
+        icon={Workflow}
+        title="How FlowMind works"
+        description="Three steps from a to-do list to an optimized execution order."
+      />
+      {/* Three columns only when there is room (lg); stacked on tablets and phones. */}
+      <ol className="grid gap-px overflow-hidden rounded-b-2xl bg-line lg:grid-cols-3">
+        {steps.map((step, index) => (
+          <li key={step.title} className="relative flex min-w-0 flex-col bg-panel p-5">
+            {/* Coloured line on top: gradient when the step is done */}
+            <span
+              className={`absolute inset-x-0 top-0 h-0.5 ${step.done ? "bg-linear-to-r from-accent to-accent-2" : "bg-transparent"}`}
+            />
+            <div className="flex items-center gap-3">
+              <span
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                  step.done
+                    ? "bg-linear-to-br from-accent to-accent-2 text-on-accent shadow-md shadow-accent/30"
+                    : "bg-fg/[0.06] text-fg-soft ring-1 ring-line-strong"
+                }`}
+              >
+                {step.done ? <Check size={15} strokeWidth={3} /> : index + 1}
+              </span>
+              <h3 className="min-w-0 truncate text-sm font-semibold text-fg">{step.title}</h3>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-muted">{step.text}</p>
+            {step.dsa.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {step.dsa.map((name) => (
+                  <DsaTag key={name}>{name}</DsaTag>
+                ))}
+              </div>
+            )}
+            <div className="mt-auto pt-5">
+              <p className={`text-xs ${step.done ? "font-medium text-success-fg" : "text-subtle"}`}>{step.status}</p>
+              <div className="mt-2.5">{step.action}</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Recent tasks
+// ---------------------------------------------------------------------
+
+function RecentTasks({
+  tasks,
+  loading,
+  onAddTask,
+}: {
+  tasks: Task[];
+  loading: boolean;
+  onAddTask: () => void;
+}) {
+  return (
+    <Card>
+      <CardHeader
+        icon={ListTodo}
+        title="Recent tasks"
+        description="The newest tasks in your workspace."
+        aside={
+          <Link href="/tasks" className={button.ghost}>
+            View all
+            <ArrowRight size={15} />
+          </Link>
+        }
+      />
+
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 p-12 text-sm text-muted">
+          <Loader2 size={17} className="animate-spin" />
+          Loading tasks…
+        </div>
+      ) : tasks.length === 0 ? (
+        <EmptyState
+          icon={ListTodo}
+          title="No tasks yet"
+          description="Create your first task to get started."
+          action={
+            <button type="button" onClick={onAddTask} className={button.primary}>
+              <Plus size={16} />
+              New task
+            </button>
+          }
+        />
+      ) : (
+        <ul className="divide-y divide-line">
+          {tasks.map((task) => (
+            <li key={task.id} className="flex items-center gap-3 px-5 py-3.5 transition hover:bg-fg/[0.02]">
+              <Avatar name={task.assignee} size={32} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-fg" title={task.title}>
+                  {task.title}
+                </p>
+                <p className="mt-0.5 truncate text-xs text-subtle">
+                  #{task.id} · {task.department} · {task.assignee}
+                </p>
+              </div>
+              <div className="hidden sm:block">
+                <PriorityBadge priority={task.priority} />
+              </div>
+              <StatusBadge status={task.status} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Activity feed = the backend's singly linked list (DSA 1)
+// ---------------------------------------------------------------------
+
+function ActivityCard({
+  history,
+  items,
+  error,
+  now,
+}: {
+  history: ActivityHistory | null;
+  items: ActivityItem[];
+  error: string;
+  now: number;
+}) {
+  return (
+    <Card>
+      <CardHeader
+        icon={History}
+        title="Recent activity"
+        description="Every change becomes a node in a linked list."
+        aside={<DsaTag>Linked list</DsaTag>}
+      />
+
+      {error ? (
+        <p className="px-5 py-8 text-center text-sm text-muted">{error}</p>
+      ) : !history ? (
+        <div className="flex items-center justify-center gap-2 p-10 text-sm text-muted">
+          <Loader2 size={17} className="animate-spin" />
+          Loading activity…
+        </div>
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={History}
+          title="No activity yet"
+          description="Create, update or delete a task and it will show up here."
+        />
+      ) : (
+        // A timeline: the vertical line links the nodes, like the "next" pointers of a linked list.
+        <ol className="relative px-5 py-4">
+          <span className="absolute bottom-6 left-[34px] top-6 w-px bg-line-strong" aria-hidden="true" />
+          {items.map((item) => (
+            <ActivityRow key={`${item.timestamp}-${item.task_id}-${item.action}`} item={item} now={now} />
+          ))}
+        </ol>
+      )}
+
+      {history && (
+        <p className="border-t border-line px-5 py-3 text-[11px] leading-5 text-subtle">
+          {history.total_activities} node{history.total_activities === 1 ? "" : "s"} in the list · append is
+          O(1) thanks to the tail pointer · kept in memory, so it starts empty when the backend restarts.
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function ActivityRow({ item, now }: { item: ActivityItem; now: number }) {
+  let Icon: LucideIcon = RefreshCw;
+  let tone = "bg-accent/15 text-accent-fg";
+  if (item.action === "Created") {
+    Icon = Plus;
+    tone = "bg-success/15 text-success-fg";
+  } else if (item.action === "Deleted") {
+    Icon = Trash2;
+    tone = "bg-danger/15 text-danger-fg";
+  }
+  const when = timeAgo(item.timestamp, now);
+
+  return (
+    <li className="relative flex items-start gap-3 py-2">
+      <span className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ring-4 ring-panel ${tone}`}>
+        <Icon size={13} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm text-fg" title={item.title}>
+          {item.title}
+        </p>
+        <p className="mt-0.5 truncate text-xs text-subtle">
+          {item.action} · #{item.task_id}
+          {when && ` · ${when}`}
+        </p>
+      </div>
+    </li>
   );
 }
