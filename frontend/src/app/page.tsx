@@ -21,23 +21,27 @@ import {
 import { useTasks } from "@/components/TasksProvider";
 import {
   Alert,
+  Avatar,
   Card,
   CardHeader,
   DsaTag,
   EmptyState,
-  PageHeader,
   PriorityBadge,
+  ProgressBar,
   StatusBadge,
   button,
 } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useDependencies } from "@/lib/dependency-store";
-import { timeAgo, useNow } from "@/lib/time";
+import { isOverdue, timeAgo, useNow } from "@/lib/time";
 import type { ActivityHistory, ActivityItem, Task } from "@/lib/types";
 
 // =====================================================================
-// DASHBOARD: how FlowMind works, task counts, recent tasks and activity.
+// DASHBOARD: welcome + progress, task counts, how FlowMind works,
+// recent tasks and the activity feed (linked list).
 // =====================================================================
+
+type Counts = { total: number; open: number; pending: number; inProgress: number; completed: number; overdue: number };
 
 export default function DashboardPage() {
   const { tasks, loading, loadError, revision, refresh, openNewTask } = useTasks();
@@ -70,15 +74,17 @@ export default function DashboardPage() {
     };
   }, [revision]);
 
-  const counts = useMemo(
-    () => ({
-      total: tasks.length,
-      pending: tasks.filter((task) => task.status === "Pending").length,
-      inProgress: tasks.filter((task) => task.status === "In Progress").length,
-      completed: tasks.filter((task) => task.status === "Completed").length,
-    }),
-    [tasks]
-  );
+  const counts = useMemo<Counts>(() => {
+    const result = { total: tasks.length, open: 0, pending: 0, inProgress: 0, completed: 0, overdue: 0 };
+    for (const task of tasks) {
+      if (task.status === "Pending") result.pending += 1;
+      if (task.status === "In Progress") result.inProgress += 1;
+      if (task.status === "Completed") result.completed += 1;
+      if (isOverdue(task, now)) result.overdue += 1;
+    }
+    result.open = result.total - result.completed;
+    return result;
+  }, [tasks, now]);
 
   // Connections count only when both tasks are still open (same rule as the Workflow page).
   const openIds = useMemo(
@@ -91,14 +97,10 @@ export default function DashboardPage() {
 
   // The linked list is stored oldest -> newest; show the newest first.
   const latestActivity = history ? [...history.activities].reverse().slice(0, 7) : [];
+  const share = (value: number) => (counts.total ? (value / counts.total) * 100 : 0);
 
   return (
     <>
-      <PageHeader
-        title="Dashboard"
-        description="Your workspace at a glance: how FlowMind works, how far your tasks are, and what changed recently."
-      />
-
       {loadError && (
         <Alert
           tone="error"
@@ -115,31 +117,177 @@ export default function DashboardPage() {
         </Alert>
       )}
 
+      <Hero counts={counts} loading={loading} now={now} onAddTask={openNewTask} />
+
+      <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard label="Total tasks" value={counts.total} hint="Everything" icon={ListTodo} tone="brand" share={100} loading={loading} />
+        <StatCard label="Pending" value={counts.pending} hint="Not started yet" icon={Circle} tone="neutral" share={share(counts.pending)} loading={loading} />
+        <StatCard label="In progress" value={counts.inProgress} hint="Being worked on" icon={Clock3} tone="accent" share={share(counts.inProgress)} loading={loading} />
+        <StatCard label="Completed" value={counts.completed} hint="Finished" icon={CheckCircle2} tone="success" share={share(counts.completed)} loading={loading} />
+      </div>
+
       <HowItWorks
         taskCount={counts.total}
-        openCount={openIds.size}
+        openCount={counts.open}
         connectionCount={connectionCount}
         onAddTask={openNewTask}
       />
 
-      <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Total tasks" value={counts.total} hint="Everything" icon={ListTodo} tone="neutral" loading={loading} />
-        <StatCard label="Pending" value={counts.pending} hint="Not started yet" icon={Circle} tone="slate" loading={loading} />
-        <StatCard label="In progress" value={counts.inProgress} hint="Being worked on" icon={Clock3} tone="violet" loading={loading} />
-        <StatCard label="Completed" value={counts.completed} hint="Finished" icon={CheckCircle2} tone="emerald" loading={loading} />
-      </div>
-
-      {/* Wide screens: tasks on the left, progress + activity on the right.
-          Medium screens: tasks on top, progress + activity side by side below. */}
-      <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_370px]">
+      <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <RecentTasks tasks={tasks.slice(0, 6)} loading={loading} onAddTask={openNewTask} />
-
-        <div className="grid items-start gap-6 lg:grid-cols-2 xl:grid-cols-1">
-          <ProgressCard counts={counts} />
-          <ActivityCard history={history} items={latestActivity} error={historyError} now={now} />
-        </div>
+        <ActivityCard history={history} items={latestActivity} error={historyError} now={now} />
       </div>
     </>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Hero: welcome message, quick summary and a big progress ring
+// ---------------------------------------------------------------------
+
+function Hero({
+  counts,
+  loading,
+  now,
+  onAddTask,
+}: {
+  counts: Counts;
+  loading: boolean;
+  now: number;
+  onAddTask: () => void;
+}) {
+  const percent = counts.total ? Math.round((counts.completed / counts.total) * 100) : 0;
+  const today = now
+    ? new Date(now).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
+    : "Your workspace";
+
+  let headline = "Let's plan your first workflow";
+  if (loading) headline = "Loading your workspace…";
+  else if (counts.total > 0 && counts.open === 0) headline = "Everything is done. Great work!";
+  else if (counts.open > 0) headline = `You have ${counts.open} open task${counts.open === 1 ? "" : "s"}`;
+
+  return (
+    <section className="fade-up relative overflow-hidden rounded-3xl border border-line bg-panel/85 p-6 shadow-sm backdrop-blur-sm sm:p-8">
+      {/* Soft gradient shapes in the theme colours */}
+      <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-linear-to-br from-accent to-accent-2 opacity-25 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-32 left-1/3 h-56 w-56 rounded-full bg-accent-2 opacity-10 blur-3xl" />
+
+      <div className="relative grid items-center gap-8 md:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-fg">{today}</p>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{headline}</h1>
+          <p className="mt-2 max-w-lg text-sm leading-6 text-muted">
+            Add tasks, connect them in the order they must happen, and FlowMind uses graph algorithms to
+            plan the best order to do them in.
+          </p>
+
+          <div className="mt-4 flex flex-wrap gap-2 text-xs">
+            <HeroChip label="In progress" value={counts.inProgress} className="bg-accent/12 text-accent-fg" />
+            <HeroChip label="Completed" value={counts.completed} className="bg-success/12 text-success-fg" />
+            <HeroChip
+              label="Overdue"
+              value={counts.overdue}
+              className={counts.overdue ? "bg-danger/12 text-danger-fg" : "bg-fg/[0.06] text-muted"}
+            />
+          </div>
+
+          <div className="mt-6 flex flex-wrap gap-2">
+            <button type="button" onClick={onAddTask} className={button.primary}>
+              <Plus size={17} />
+              New task
+            </button>
+            <Link href="/workflow" className={button.secondary}>
+              <Sparkles size={16} />
+              Plan my workflow
+            </Link>
+          </div>
+        </div>
+
+        <ProgressRing percent={percent} done={counts.completed} total={counts.total} />
+      </div>
+    </section>
+  );
+}
+
+function HeroChip({ label, value, className }: { label: string; value: number; className: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium ${className}`}>
+      <span className="tabular-nums">{value}</span> {label}
+    </span>
+  );
+}
+
+/** Circle that fills up (in the theme gradient) as tasks are completed. */
+function ProgressRing({ percent, done, total }: { percent: number; done: number; total: number }) {
+  return (
+    <div className="mx-auto flex flex-col items-center md:mx-0">
+      <div
+        className="relative h-40 w-40 rounded-full p-[12px]"
+        style={{
+          background: `conic-gradient(var(--accent), var(--accent-2) ${percent}%, color-mix(in oklab, var(--fg) 8%, transparent) ${percent}%)`,
+        }}
+        role="img"
+        aria-label={`${percent}% of tasks completed`}
+      >
+        <div className="flex h-full w-full flex-col items-center justify-center rounded-full bg-panel">
+          <span className="text-3xl font-semibold tabular-nums tracking-tight text-fg">{percent}%</span>
+          <span className="text-xs text-muted">completed</span>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-muted">
+        <span className="font-semibold tabular-nums text-fg">{done}</span> of{" "}
+        <span className="tabular-nums">{total}</span> tasks finished
+      </p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Stat cards
+// ---------------------------------------------------------------------
+
+const statTones = {
+  brand: { tile: "bg-linear-to-br from-accent to-accent-2 text-on-accent shadow-md shadow-accent/30", bar: "accent" },
+  neutral: { tile: "bg-fg/[0.07] text-fg-soft", bar: "muted" },
+  accent: { tile: "bg-accent/15 text-accent-fg", bar: "accent" },
+  success: { tile: "bg-success/15 text-success-fg", bar: "success" },
+} as const;
+
+function StatCard({
+  label,
+  value,
+  hint,
+  icon: Icon,
+  tone,
+  share,
+  loading,
+}: {
+  label: string;
+  value: number;
+  hint: string;
+  icon: LucideIcon;
+  tone: keyof typeof statTones;
+  share: number;
+  loading: boolean;
+}) {
+  const style = statTones[tone];
+
+  return (
+    <Card className="group p-5 transition hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lg">
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 truncate text-3xl font-semibold tabular-nums tracking-tight text-fg">
+          {loading ? "–" : value}
+        </p>
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${style.tile}`}>
+          <Icon size={18} />
+        </span>
+      </div>
+      <p className="mt-3 truncate text-sm font-medium text-fg-soft">{label}</p>
+      <p className="mt-0.5 truncate text-xs text-subtle">{hint}</p>
+      <div className="mt-4">
+        <ProgressBar value={loading ? 0 : share} tone={style.bar} />
+      </div>
+    </Card>
   );
 }
 
@@ -166,7 +314,7 @@ function HowItWorks({
       text: "Give every task a priority: High, Medium or Low.",
       status: taskCount ? `${plural(taskCount, "task")} added` : "No tasks yet",
       done: taskCount > 0,
-      dsa: [],
+      dsa: [] as string[],
       action: (
         <button type="button" onClick={onAddTask} className={`${button.secondary} h-9 px-3`}>
           <Plus size={15} />
@@ -203,26 +351,33 @@ function HowItWorks({
   ];
 
   return (
-    <Card>
+    <Card className="mt-6">
       <CardHeader
         icon={Workflow}
         title="How FlowMind works"
         description="Three steps from a to-do list to an optimized execution order."
       />
-      <ol className="grid gap-px overflow-hidden rounded-b-2xl bg-line md:grid-cols-3">
+      {/* Three columns only when there is room (lg); stacked on tablets and phones. */}
+      <ol className="grid gap-px overflow-hidden rounded-b-2xl bg-line lg:grid-cols-3">
         {steps.map((step, index) => (
-          <li key={step.title} className="flex flex-col bg-panel p-5">
+          <li key={step.title} className="relative flex min-w-0 flex-col bg-panel p-5">
+            {/* Coloured line on top: gradient when the step is done */}
+            <span
+              className={`absolute inset-x-0 top-0 h-0.5 ${step.done ? "bg-linear-to-r from-accent to-accent-2" : "bg-transparent"}`}
+            />
             <div className="flex items-center gap-3">
               <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                  step.done ? "bg-emerald-500/15 text-emerald-300" : "bg-violet-500/15 text-violet-300"
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                  step.done
+                    ? "bg-linear-to-br from-accent to-accent-2 text-on-accent shadow-md shadow-accent/30"
+                    : "bg-fg/[0.06] text-fg-soft ring-1 ring-line-strong"
                 }`}
               >
-                {step.done ? <Check size={14} /> : index + 1}
+                {step.done ? <Check size={15} strokeWidth={3} /> : index + 1}
               </span>
-              <h3 className="text-sm font-semibold text-white">{step.title}</h3>
+              <h3 className="min-w-0 truncate text-sm font-semibold text-fg">{step.title}</h3>
             </div>
-            <p className="mt-2 text-xs leading-5 text-slate-400">{step.text}</p>
+            <p className="mt-2 text-xs leading-5 text-muted">{step.text}</p>
             {step.dsa.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {step.dsa.map((name) => (
@@ -231,7 +386,7 @@ function HowItWorks({
               </div>
             )}
             <div className="mt-auto pt-5">
-              <p className={`text-xs ${step.done ? "text-emerald-300/80" : "text-slate-500"}`}>{step.status}</p>
+              <p className={`text-xs ${step.done ? "font-medium text-success-fg" : "text-subtle"}`}>{step.status}</p>
               <div className="mt-2.5">{step.action}</div>
             </div>
           </li>
@@ -242,46 +397,8 @@ function HowItWorks({
 }
 
 // ---------------------------------------------------------------------
-// Small cards
+// Recent tasks
 // ---------------------------------------------------------------------
-
-const statTones = {
-  neutral: "bg-white/[0.06] text-slate-200",
-  slate: "bg-slate-400/10 text-slate-300",
-  violet: "bg-violet-500/15 text-violet-300",
-  emerald: "bg-emerald-500/15 text-emerald-300",
-};
-
-function StatCard({
-  label,
-  value,
-  hint,
-  icon: Icon,
-  tone,
-  loading,
-}: {
-  label: string;
-  value: number;
-  hint: string;
-  icon: LucideIcon;
-  tone: keyof typeof statTones;
-  loading: boolean;
-}) {
-  return (
-    <Card className="p-5">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-3xl font-semibold tabular-nums tracking-tight text-white">
-          {loading ? "–" : value}
-        </p>
-        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${statTones[tone]}`}>
-          <Icon size={17} />
-        </span>
-      </div>
-      <p className="mt-3 text-sm font-medium text-slate-300">{label}</p>
-      <p className="mt-0.5 text-xs text-slate-500">{hint}</p>
-    </Card>
-  );
-}
 
 function RecentTasks({
   tasks,
@@ -307,7 +424,7 @@ function RecentTasks({
       />
 
       {loading ? (
-        <div className="flex items-center justify-center gap-2 p-12 text-sm text-slate-400">
+        <div className="flex items-center justify-center gap-2 p-12 text-sm text-muted">
           <Loader2 size={17} className="animate-spin" />
           Loading tasks…
         </div>
@@ -326,12 +443,14 @@ function RecentTasks({
       ) : (
         <ul className="divide-y divide-line">
           {tasks.map((task) => (
-            <li key={task.id} className="flex items-center gap-3 px-5 py-3.5">
-              <span className="w-9 shrink-0 font-mono text-xs text-slate-500">#{task.id}</span>
+            <li key={task.id} className="flex items-center gap-3 px-5 py-3.5 transition hover:bg-fg/[0.02]">
+              <Avatar name={task.assignee} size={32} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-slate-100">{task.title}</p>
-                <p className="mt-0.5 truncate text-xs text-slate-500">
-                  {task.department} · {task.assignee}
+                <p className="truncate text-sm font-medium text-fg" title={task.title}>
+                  {task.title}
+                </p>
+                <p className="mt-0.5 truncate text-xs text-subtle">
+                  #{task.id} · {task.department} · {task.assignee}
                 </p>
               </div>
               <div className="hidden sm:block">
@@ -342,57 +461,6 @@ function RecentTasks({
           ))}
         </ul>
       )}
-    </Card>
-  );
-}
-
-function ProgressCard({
-  counts,
-}: {
-  counts: { total: number; pending: number; inProgress: number; completed: number };
-}) {
-  const percent = counts.total ? Math.round((counts.completed / counts.total) * 100) : 0;
-  const rows = [
-    { label: "Completed", value: counts.completed, bar: "bg-emerald-400" },
-    { label: "In progress", value: counts.inProgress, bar: "bg-violet-400" },
-    { label: "Pending", value: counts.pending, bar: "bg-slate-400" },
-  ];
-
-  return (
-    <Card>
-      <CardHeader icon={CheckCircle2} title="Progress" description="How many tasks are finished." />
-      <div className="flex items-center gap-6 p-5">
-        <div
-          className="relative h-28 w-28 shrink-0 rounded-full"
-          style={{
-            background: `conic-gradient(#34d399 ${percent * 3.6}deg, rgb(255 255 255 / 0.07) 0deg)`,
-          }}
-          role="img"
-          aria-label={`${percent}% of tasks completed`}
-        >
-          <div className="absolute inset-[9px] flex flex-col items-center justify-center rounded-full bg-panel">
-            <span className="text-2xl font-semibold tabular-nums text-white">{percent}%</span>
-            <span className="text-[11px] text-slate-500">completed</span>
-          </div>
-        </div>
-
-        <ul className="min-w-0 flex-1 space-y-3">
-          {rows.map((row) => (
-            <li key={row.label}>
-              <div className="flex justify-between text-xs">
-                <span className="text-slate-400">{row.label}</span>
-                <span className="font-medium tabular-nums text-slate-200">{row.value}</span>
-              </div>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
-                <div
-                  className={`h-full rounded-full ${row.bar}`}
-                  style={{ width: `${counts.total ? (row.value / counts.total) * 100 : 0}%` }}
-                />
-              </div>
-            </li>
-          ))}
-        </ul>
-      </div>
     </Card>
   );
 }
@@ -422,9 +490,9 @@ function ActivityCard({
       />
 
       {error ? (
-        <p className="px-5 py-8 text-center text-sm text-slate-500">{error}</p>
+        <p className="px-5 py-8 text-center text-sm text-muted">{error}</p>
       ) : !history ? (
-        <div className="flex items-center justify-center gap-2 p-10 text-sm text-slate-400">
+        <div className="flex items-center justify-center gap-2 p-10 text-sm text-muted">
           <Loader2 size={17} className="animate-spin" />
           Loading activity…
         </div>
@@ -435,7 +503,9 @@ function ActivityCard({
           description="Create, update or delete a task and it will show up here."
         />
       ) : (
-        <ol className="space-y-0.5 p-2">
+        // A timeline: the vertical line links the nodes, like the "next" pointers of a linked list.
+        <ol className="relative px-5 py-4">
+          <span className="absolute bottom-6 left-[34px] top-6 w-px bg-line-strong" aria-hidden="true" />
           {items.map((item) => (
             <ActivityRow key={`${item.timestamp}-${item.task_id}-${item.action}`} item={item} now={now} />
           ))}
@@ -443,10 +513,9 @@ function ActivityCard({
       )}
 
       {history && (
-        <p className="border-t border-line px-5 py-3 text-[11px] leading-5 text-slate-500">
-          {history.total_activities} node{history.total_activities === 1 ? "" : "s"} in the list ·
-          append is O(1) thanks to the tail pointer · kept in memory, so it starts empty when the
-          backend restarts.
+        <p className="border-t border-line px-5 py-3 text-[11px] leading-5 text-subtle">
+          {history.total_activities} node{history.total_activities === 1 ? "" : "s"} in the list · append is
+          O(1) thanks to the tail pointer · kept in memory, so it starts empty when the backend restarts.
         </p>
       )}
     </Card>
@@ -455,27 +524,28 @@ function ActivityCard({
 
 function ActivityRow({ item, now }: { item: ActivityItem; now: number }) {
   let Icon: LucideIcon = RefreshCw;
-  let tone = "bg-violet-500/15 text-violet-300";
+  let tone = "bg-accent/15 text-accent-fg";
   if (item.action === "Created") {
     Icon = Plus;
-    tone = "bg-emerald-500/15 text-emerald-300";
+    tone = "bg-success/15 text-success-fg";
   } else if (item.action === "Deleted") {
     Icon = Trash2;
-    tone = "bg-rose-500/15 text-rose-300";
+    tone = "bg-danger/15 text-danger-fg";
   }
+  const when = timeAgo(item.timestamp, now);
 
   return (
-    <li className="flex items-start gap-3 rounded-xl px-3 py-2.5">
-      <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${tone}`}>
-        <Icon size={14} />
+    <li className="relative flex items-start gap-3 py-2">
+      <span className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ring-4 ring-panel ${tone}`}>
+        <Icon size={13} />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-slate-200" title={item.title}>
+        <p className="truncate text-sm text-fg" title={item.title}>
           {item.title}
         </p>
-        <p className="mt-0.5 text-xs text-slate-500">
+        <p className="mt-0.5 truncate text-xs text-subtle">
           {item.action} · #{item.task_id}
-          {timeAgo(item.timestamp, now) && ` · ${timeAgo(item.timestamp, now)}`}
+          {when && ` · ${when}`}
         </p>
       </div>
     </li>

@@ -20,8 +20,9 @@ import {
 import "@xyflow/react/dist/style.css";
 import { LayoutGrid } from "lucide-react";
 import { layoutPositions } from "@/lib/graph-layout";
+import { THEMES, useTheme } from "@/lib/theme";
 import type { Dependency, Task } from "@/lib/types";
-import { PRIORITY_HEX, PriorityBadge } from "../ui";
+import { PRIORITY_COLOR, PriorityBadge } from "../ui";
 
 /**
  * The interactive graph on the Workflow page (drawn with React Flow).
@@ -44,35 +45,43 @@ function TaskNode({ data, selected }: NodeProps<TaskFlowNode>) {
 
   return (
     <div
-      className={`w-[210px] rounded-xl border bg-panel px-3 py-2.5 shadow-lg shadow-black/40 transition-colors ${
-        blocked ? "border-rose-500/70 ring-2 ring-rose-500/25" : selected ? "border-violet-400/80" : "border-white/10"
+      className={`w-[210px] rounded-xl border bg-panel px-3 py-2.5 shadow-lg shadow-black/20 transition-colors ${
+        blocked
+          ? "border-danger/70 ring-2 ring-danger/25"
+          : selected
+            ? "border-accent ring-2 ring-accent/25"
+            : order !== null
+              ? "border-success/50"
+              : "border-line-strong"
       }`}
-      style={{ borderLeftColor: PRIORITY_HEX[task.priority], borderLeftWidth: 3 }}
+      style={{ borderLeftColor: PRIORITY_COLOR[task.priority], borderLeftWidth: 3 }}
     >
       {/* Left dot: arrows END here ("this task waits for ...") */}
       <Handle type="target" position={Position.Left} />
 
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate font-mono text-[10px] text-slate-500">
+        <span className="truncate font-mono text-[10px] text-subtle">
           #{task.id} · {task.department}
         </span>
         {blocked ? (
-          <span className="shrink-0 rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+          <span className="shrink-0 rounded-md bg-danger/15 px-1.5 py-0.5 text-[10px] font-semibold text-danger-fg">
             In a loop
           </span>
         ) : order !== null ? (
-          <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+          <span className="shrink-0 rounded-md bg-success/15 px-1.5 py-0.5 text-[10px] font-semibold text-success-fg">
             Step {order}
           </span>
         ) : null}
       </div>
 
-      <p className="mt-1.5 line-clamp-2 text-[13px] font-medium leading-snug text-slate-100">{task.title}</p>
+      <p className="wrap-anywhere mt-1.5 line-clamp-2 text-[13px] font-medium leading-snug text-fg" title={task.title}>
+        {task.title}
+      </p>
 
       <div className="mt-2.5 flex items-center gap-2">
         <PriorityBadge priority={task.priority} />
         {task.status === "In Progress" && (
-          <span className="text-[10px] font-medium text-violet-300">In progress</span>
+          <span className="text-[10px] font-medium text-accent-fg">In progress</span>
         )}
       </div>
 
@@ -99,6 +108,10 @@ export function WorkflowGraph({
   onConnect: (before: number, after: number) => void;
   onAutoArrange: () => void;
 }) {
+  // React Flow has its own light/dark styles; follow the active FlowMind theme.
+  const theme = useTheme();
+  const isDark = THEMES.find((item) => item.id === theme)?.dark ?? true;
+
   // Node positions are calculated once, when this component appears.
   // The page re-creates it (new React `key`) when tasks are added or removed,
   // or when "Auto-arrange" is pressed.
@@ -144,7 +157,7 @@ export function WorkflowGraph({
     () =>
       dependencies.map((dep) => {
         const inLoop = blockedIds.has(dep.before) && blockedIds.has(dep.after);
-        const color = inLoop ? "#fb7185" : "#a78bfa";
+        const color = inLoop ? "var(--danger)" : "var(--accent)";
         return {
           id: `${dep.before}->${dep.after}`,
           source: String(dep.before),
@@ -177,17 +190,17 @@ export function WorkflowGraph({
       fitView
       fitViewOptions={{ padding: 0.12, maxZoom: 1 }}
       minZoom={0.25}
-      colorMode="dark"
+      colorMode={isDark ? "dark" : "light"}
       proOptions={{ hideAttribution: true }}
     >
-      <Background gap={24} size={1.2} color="#2a3142" />
+      <Background gap={24} size={1.2} color="var(--line-strong)" />
       <Controls showInteractive={false} position="bottom-left" />
       <Panel position="top-right">
         <button
           type="button"
           onClick={onAutoArrange}
           title="Line the tasks up from left to right in dependency order"
-          className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-raised/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 shadow-lg backdrop-blur transition hover:bg-[#222838]"
+          className="flex items-center gap-1.5 rounded-lg border border-line-strong bg-panel/90 px-2.5 py-1.5 text-xs font-medium text-fg shadow-lg backdrop-blur transition hover:border-accent/50 hover:text-accent-fg"
         >
           <LayoutGrid size={14} />
           Auto-arrange

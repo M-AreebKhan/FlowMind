@@ -15,13 +15,16 @@ import {
 import { useTasks } from "@/components/TasksProvider";
 import {
   Alert,
+  Avatar,
   Card,
   CardHeader,
   DsaTag,
   EmptyState,
+  PRIORITY_COLOR,
   PageHeader,
   PriorityBadge,
   button,
+  inputClass,
   statusStyles,
 } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
@@ -85,6 +88,7 @@ export default function TasksPage() {
   return (
     <>
       <PageHeader
+        eyebrow="Manage"
         title="Tasks"
         description="Create tasks, move them from Pending to In progress to Completed, and find any task by its ID."
         actions={
@@ -112,7 +116,7 @@ export default function TasksPage() {
       <Card className="mt-6 overflow-hidden">
         {/* Toolbar: status filter + text search */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-3 sm:px-4">
-          <div className="flex flex-wrap gap-1 rounded-xl bg-raised p-1" aria-label="Filter by status">
+          <div className="flex max-w-full flex-wrap gap-1 rounded-xl bg-raised p-1" aria-label="Filter by status">
             {FILTERS.map((name) => (
               <button
                 key={name}
@@ -121,30 +125,36 @@ export default function TasksPage() {
                 onClick={() => setFilter(name)}
                 className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition ${
                   filter === name
-                    ? "bg-white/[0.09] font-medium text-white shadow-sm"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-panel font-medium text-fg shadow-sm ring-1 ring-line"
+                    : "text-muted hover:text-fg"
                 }`}
               >
                 {name === "In Progress" ? "In progress" : name}
-                <span className="text-xs tabular-nums text-slate-500">{counts[name]}</span>
+                <span
+                  className={`rounded-md px-1.5 text-xs tabular-nums ${
+                    filter === name ? "bg-accent/15 text-accent-fg" : "text-subtle"
+                  }`}
+                >
+                  {counts[name]}
+                </span>
               </button>
             ))}
           </div>
 
           <div className="relative w-full sm:w-72">
-            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search title, department or person"
               aria-label="Search tasks"
-              className="h-9 w-full rounded-lg border border-line bg-raised pl-9 pr-3 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-violet-500/70 focus:ring-2 focus:ring-violet-500/20"
+              className={`${inputClass} h-9 pl-9`}
             />
           </div>
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center gap-2 p-14 text-sm text-slate-400">
+          <div className="flex items-center justify-center gap-2 p-14 text-sm text-muted">
             <Loader2 size={17} className="animate-spin" />
             Loading tasks…
           </div>
@@ -179,9 +189,18 @@ export default function TasksPage() {
             }
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[660px] text-left text-sm">
-              <thead className="text-[11px] uppercase tracking-wider text-slate-500">
+          // Wide tables scroll sideways inside the card, never the whole page.
+          <div className="thin-scroll overflow-x-auto">
+            <table className="w-full min-w-[680px] table-fixed text-left text-sm">
+              <colgroup>
+                <col className="w-14" />
+                <col />
+                <col className="w-28" />
+                <col className="w-40" />
+                <col className="w-32" />
+                <col className="w-14" />
+              </colgroup>
+              <thead className="bg-fg/[0.02] text-[11px] uppercase tracking-wider text-subtle">
                 <tr className="border-b border-line">
                   <th className="px-4 py-3 font-medium">ID</th>
                   <th className="px-4 py-3 font-medium">Task</th>
@@ -236,16 +255,35 @@ function TaskRow({
   const done = task.status === "Completed";
 
   return (
-    <tr id={`task-row-${task.id}`} className={highlighted ? "found-flash" : "transition-colors hover:bg-white/[0.02]"}>
-      <td className="px-4 py-3.5 font-mono text-xs text-slate-500">#{task.id}</td>
+    <tr
+      id={`task-row-${task.id}`}
+      className={highlighted ? "found-flash" : "transition-colors hover:bg-fg/[0.025]"}
+    >
+      {/* The coloured stripe on the left shows the priority */}
+      <td
+        className="px-4 py-3.5 align-top font-mono text-xs text-subtle"
+        style={{ boxShadow: `inset 3px 0 0 ${PRIORITY_COLOR[task.priority]}` }}
+      >
+        <span className="leading-8">#{task.id}</span>
+      </td>
 
       <td className="px-4 py-3.5">
-        <p className={`font-medium ${done ? "text-slate-400 line-through decoration-slate-600" : "text-slate-100"}`}>
-          {task.title}
-        </p>
-        <p className="mt-0.5 text-xs text-slate-500">
-          {task.department} · {task.assignee}
-        </p>
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar name={task.assignee} size={32} />
+          <div className="min-w-0">
+            <p
+              title={task.title}
+              className={`wrap-anywhere line-clamp-2 font-medium leading-snug ${
+                done ? "text-muted line-through decoration-subtle" : "text-fg"
+              }`}
+            >
+              {task.title}
+            </p>
+            <p className="mt-0.5 truncate text-xs text-subtle" title={`${task.department} · ${task.assignee}`}>
+              {task.department} · {task.assignee}
+            </p>
+          </div>
+        </div>
       </td>
 
       <td className="px-4 py-3.5">
@@ -259,7 +297,7 @@ function TaskRow({
             disabled={busy}
             onChange={(event) => onStatusChange(event.target.value as Status)}
             aria-label={`Status of ${task.title}`}
-            className={`h-8 cursor-pointer rounded-lg py-0 pl-2.5 pr-7 text-xs font-medium outline-none ring-1 ring-inset transition focus:ring-2 focus:ring-violet-400/60 disabled:cursor-wait disabled:opacity-60 ${statusStyles[task.status]}`}
+            className={`h-8 w-full min-w-0 cursor-pointer rounded-lg py-0 pl-2.5 pr-7 text-xs font-medium outline-none ring-1 ring-inset transition focus:ring-2 focus:ring-accent/60 disabled:cursor-wait disabled:opacity-60 ${statusStyles[task.status]}`}
           >
             {STATUSES.map((status) => (
               <option key={status} value={status}>
@@ -267,20 +305,22 @@ function TaskRow({
               </option>
             ))}
           </select>
-          {busy && <Loader2 size={14} className="animate-spin text-slate-400" />}
+          {busy && <Loader2 size={14} className="shrink-0 animate-spin text-muted" />}
         </div>
       </td>
 
-      <td className="whitespace-nowrap px-4 py-3.5 text-xs">
-        <span className={overdue ? "text-rose-300" : "text-slate-400"}>{formatDue(task.due)}</span>
+      <td className="px-4 py-3.5 text-xs">
+        <span className={`block truncate ${overdue ? "font-medium text-danger-fg" : "text-muted"}`} title={task.due}>
+          {formatDue(task.due)}
+        </span>
         {overdue && (
-          <span className="mt-1 block w-fit rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
+          <span className="mt-1 block w-fit rounded-md bg-danger/12 px-1.5 py-0.5 text-[10px] font-semibold text-danger-fg">
             Overdue
           </span>
         )}
       </td>
 
-      <td className="px-4 py-3.5 text-right">
+      <td className="px-3 py-3.5 text-right">
         <button
           type="button"
           onClick={onDelete}
@@ -346,8 +386,8 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
           <label htmlFor={inputId} className="sr-only">
             Task ID
           </label>
-          <div className="relative">
-            <Hash size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+          <div className="relative w-full min-w-0 sm:w-52">
+            <Hash size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
             <input
               id={inputId}
               type="number"
@@ -357,7 +397,7 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
               value={value}
               onChange={(event) => setValue(event.target.value)}
               placeholder="Task ID, e.g. 3"
-              className="h-10 w-48 rounded-xl border border-line bg-raised pl-9 pr-3 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-violet-500/70 focus:ring-2 focus:ring-violet-500/20"
+              className={`${inputClass} pl-9`}
             />
           </div>
           <button type="submit" disabled={searching || !value} className={button.secondary}>
@@ -367,29 +407,31 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
         </form>
 
         {result && (
-          <div className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] p-4">
-            <p className="text-sm text-emerald-200">
+          <div className="fade-up mt-4 rounded-xl border border-success/30 bg-success/[0.07] p-4">
+            <p className="wrap-anywhere text-sm text-success-fg">
               Found <span className="font-semibold">#{result.task.id} “{result.task.title}”</span> after{" "}
               {result.comparisons} comparison{result.comparisons === 1 ? "" : "s"}.
             </p>
 
             {/* The search path: at every node we compare and go left or right. */}
             <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 text-xs">
-              <span className="text-slate-400">Path from the root:</span>
+              <span className="text-muted">Path from the root:</span>
               {result.path.map((key, index) => {
                 const isLast = index === result.path.length - 1;
                 const direction = result.search_key < key ? "left" : "right";
                 return (
                   <Fragment key={key}>
                     <span
-                      className={`rounded-md px-2 py-0.5 font-mono ${
-                        isLast ? "bg-emerald-500/20 text-emerald-200" : "bg-white/[0.06] text-slate-300"
+                      className={`rounded-md px-2 py-0.5 font-mono font-medium ${
+                        isLast
+                          ? "bg-success/20 text-success-fg ring-1 ring-success/40"
+                          : "bg-fg/[0.07] text-fg-soft"
                       }`}
                     >
                       #{key}
                     </span>
                     {!isLast && (
-                      <span className="flex items-center gap-1 text-slate-500">
+                      <span className="flex items-center gap-1 text-subtle">
                         {direction}
                         <ArrowRight size={12} />
                       </span>
@@ -399,7 +441,7 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
               })}
             </div>
 
-            <p className="mt-3 text-[11px] leading-5 text-slate-500">
+            <p className="mt-3 text-[11px] leading-5 text-subtle">
               Tree height: {result.tree_height}. Checking a plain list one by one could take up to{" "}
               {taskCount} comparison{taskCount === 1 ? "" : "s"}.
             </p>
@@ -407,7 +449,7 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
         )}
 
         {error && (
-          <p className="mt-4 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3 text-sm text-amber-200">
+          <p className="wrap-anywhere mt-4 rounded-xl border border-warning/30 bg-warning/[0.08] px-4 py-3 text-sm text-warning-fg">
             {error}
           </p>
         )}

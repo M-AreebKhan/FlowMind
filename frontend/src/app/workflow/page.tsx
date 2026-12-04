@@ -24,6 +24,7 @@ import {
   PageHeader,
   PriorityBadge,
   button,
+  inputClass,
 } from "@/components/ui";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { saveDependencies, useDependencies } from "@/lib/dependency-store";
@@ -178,6 +179,7 @@ export default function WorkflowPage() {
   return (
     <>
       <PageHeader
+        eyebrow="Plan"
         title="Workflow"
         description="Connect tasks in the order they must happen, then let FlowMind work out the best order to do them in."
       />
@@ -195,8 +197,8 @@ export default function WorkflowPage() {
           title="Connect your tasks"
           description={
             <>
-              Drag from the dot on the <b className="font-semibold text-slate-200">right</b> of a task to the dot on
-              the <b className="font-semibold text-slate-200">left</b> of another. An arrow A → B means “finish A
+              Drag from the dot on the <b className="font-semibold text-fg">right</b> of a task to the dot on
+              the <b className="font-semibold text-fg">left</b> of another. An arrow A → B means “finish A
               before starting B”.
             </>
           }
@@ -206,7 +208,7 @@ export default function WorkflowPage() {
         <div>
           <div className="h-[440px] border-b border-line lg:h-[500px]">
             {loading ? (
-              <div className="flex h-full items-center justify-center gap-2 text-sm text-slate-400">
+              <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
                 <Loader2 size={17} className="animate-spin" />
                 Loading tasks…
               </div>
@@ -269,12 +271,12 @@ export default function WorkflowPage() {
             <ol className="space-y-4">
               {ALGORITHM_STEPS.map((step, index) => (
                 <li key={step.title} className="flex gap-3">
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-raised text-[11px] font-semibold text-slate-300">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/12 text-[11px] font-semibold text-accent-fg ring-1 ring-accent/25">
                     {"abc"[index]}
                   </span>
                   <div>
-                    <p className="text-sm font-medium text-slate-100">{step.title}</p>
-                    <p className="mt-0.5 text-xs leading-5 text-slate-400">{step.text}</p>
+                    <p className="text-sm font-medium text-fg">{step.title}</p>
+                    <p className="mt-0.5 text-xs leading-5 text-muted">{step.text}</p>
                   </div>
                 </li>
               ))}
@@ -337,8 +339,7 @@ export default function WorkflowPage() {
 // form to add a connection without dragging (right).
 // ---------------------------------------------------------------------
 
-const selectClass =
-  "h-10 w-full rounded-xl border border-line bg-raised px-3 text-sm text-slate-100 outline-none focus:border-violet-500/70 focus:ring-2 focus:ring-violet-500/20";
+const selectClass = inputClass;
 
 function ConnectionsPanel({
   tasks,
@@ -375,8 +376,8 @@ function ConnectionsPanel({
     <div className="grid lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="min-w-0 border-b border-line lg:border-b-0 lg:border-r">
         <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-          <p className="text-sm font-semibold text-white">
-            Connections <span className="ml-1 font-normal tabular-nums text-slate-500">{dependencies.length}</span>
+          <p className="text-sm font-semibold text-fg">
+            Connections <span className="ml-1 font-normal tabular-nums text-subtle">{dependencies.length}</span>
           </p>
           <div className="flex items-center">
             <button
@@ -387,7 +388,7 @@ function ConnectionsPanel({
               className={`${button.ghost} h-8 px-2.5`}
             >
               <Undo2 size={15} />
-              Undo{undoCount > 0 && <span className="tabular-nums text-slate-500">({undoCount})</span>}
+              Undo{undoCount > 0 && <span className="tabular-nums text-subtle">({undoCount})</span>}
             </button>
             <button
               type="button"
@@ -404,12 +405,12 @@ function ConnectionsPanel({
 
         <div className="flex items-center gap-2 px-4 pt-3">
           <DsaTag>Stack (LIFO)</DsaTag>
-          <span className="text-[11px] text-slate-500">Undo restores the last change first.</span>
+          <span className="text-[11px] text-subtle">Undo restores the last change first.</span>
         </div>
 
         <div className="max-h-64 overflow-y-auto p-3">
           {dependencies.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-xs leading-5 text-slate-500">
+            <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-xs leading-5 text-subtle">
               No connections yet. Drag between two tasks on the graph, or use the form. Tasks without
               connections can still be planned.
             </p>
@@ -420,11 +421,11 @@ function ConnectionsPanel({
                   key={`${dep.before}->${dep.after}`}
                   className="flex items-center gap-2 rounded-lg border border-line bg-raised/60 py-1.5 pl-3 pr-1.5 text-xs"
                 >
-                  <span className="min-w-0 flex-1 truncate text-slate-200" title={titleOf(dep.before)}>
+                  <span className="min-w-0 flex-1 truncate text-fg" title={titleOf(dep.before)}>
                     {titleOf(dep.before)}
                   </span>
-                  <ArrowRight size={13} className="shrink-0 text-violet-400" />
-                  <span className="min-w-0 flex-1 truncate text-slate-200" title={titleOf(dep.after)}>
+                  <ArrowRight size={13} className="shrink-0 text-accent-fg" />
+                  <span className="min-w-0 flex-1 truncate text-fg" title={titleOf(dep.after)}>
                     {titleOf(dep.after)}
                   </span>
                   <button
@@ -443,7 +444,7 @@ function ConnectionsPanel({
       </div>
 
       <form onSubmit={submit} className="space-y-2 p-4">
-        <p className="text-xs font-medium text-slate-300">Add a connection without dragging</p>
+        <p className="text-xs font-medium text-fg-soft">Add a connection without dragging</p>
         <select value={first} onChange={(event) => setFirst(event.target.value)} aria-label="Task to finish first" className={selectClass}>
           <option value="">First finish…</option>
           {tasks.map((task) => (
@@ -452,7 +453,7 @@ function ConnectionsPanel({
             </option>
           ))}
         </select>
-        <div className="flex justify-center text-slate-500">
+        <div className="flex justify-center text-subtle">
           <ArrowDown size={14} />
         </div>
         <select value={then} onChange={(event) => setThen(event.target.value)} aria-label="Task to start after it" className={selectClass}>
@@ -481,13 +482,13 @@ function PlanResult({ plan }: { plan: ScheduleResult }) {
     <div className="p-5">
       <ol className="space-y-2">
         {plan.schedule.map((item) => (
-          <li key={item.id} className="flex items-center gap-3 rounded-xl border border-line bg-raised/60 px-3 py-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-sm font-semibold tabular-nums text-emerald-300">
+          <li key={item.id} className="flex items-center gap-3 rounded-xl border border-line bg-raised/60 px-3 py-2.5 transition hover:border-line-strong">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-accent to-accent-2 text-sm font-semibold tabular-nums text-on-accent shadow-md shadow-accent/25">
               {item.order}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="break-words text-sm font-medium leading-snug text-slate-100">{item.title}</p>
-              <p className="text-xs text-slate-500">
+              <p className="wrap-anywhere text-sm font-medium leading-snug text-fg">{item.title}</p>
+              <p className="text-xs text-subtle">
                 #{item.id} · {item.department}
               </p>
             </div>
@@ -498,20 +499,20 @@ function PlanResult({ plan }: { plan: ScheduleResult }) {
 
       <dl className="mt-5 grid grid-cols-3 gap-3 rounded-xl border border-line bg-raised/40 p-4 text-xs">
         <div className="col-span-3">
-          <dt className="text-slate-500">Algorithm</dt>
-          <dd className="mt-1 font-medium text-slate-200">{plan.algorithm}</dd>
+          <dt className="text-subtle">Algorithm</dt>
+          <dd className="mt-1 font-medium text-fg">{plan.algorithm}</dd>
         </div>
         <div>
-          <dt className="text-slate-500">Vertices (tasks)</dt>
-          <dd className="mt-1 font-medium tabular-nums text-slate-200">{plan.total_tasks}</dd>
+          <dt className="text-subtle">Vertices (tasks)</dt>
+          <dd className="mt-1 font-medium tabular-nums text-fg">{plan.total_tasks}</dd>
         </div>
         <div>
-          <dt className="text-slate-500">Edges (arrows)</dt>
-          <dd className="mt-1 font-medium tabular-nums text-slate-200">{plan.total_dependencies}</dd>
+          <dt className="text-subtle">Edges (arrows)</dt>
+          <dd className="mt-1 font-medium tabular-nums text-fg">{plan.total_dependencies}</dd>
         </div>
         <div>
-          <dt className="text-slate-500">Time complexity</dt>
-          <dd className="mt-1 font-mono text-violet-300">{plan.complexity}</dd>
+          <dt className="text-subtle">Time complexity</dt>
+          <dd className="mt-1 font-mono text-accent-fg">{plan.complexity}</dd>
         </div>
       </dl>
     </div>

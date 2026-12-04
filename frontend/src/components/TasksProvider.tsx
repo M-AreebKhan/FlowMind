@@ -216,21 +216,21 @@ export function TasksProvider({ children }: { children: ReactNode }) {
           <div
             key={toast.id}
             role="status"
-            className={`toast-in pointer-events-auto flex max-w-sm items-start gap-3 rounded-xl border bg-raised/95 px-4 py-3 text-sm shadow-2xl shadow-black/50 backdrop-blur ${
-              toast.tone === "success" ? "border-emerald-500/30 text-emerald-100" : "border-rose-500/30 text-rose-100"
+            className={`toast-in pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border bg-panel px-4 py-3 text-sm text-fg shadow-2xl shadow-black/30 ${
+              toast.tone === "success" ? "border-success/40" : "border-danger/40"
             }`}
           >
             {toast.tone === "success" ? (
-              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-400" />
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-success-fg" />
             ) : (
-              <AlertCircle size={18} className="mt-0.5 shrink-0 text-rose-400" />
+              <AlertCircle size={18} className="mt-0.5 shrink-0 text-danger-fg" />
             )}
-            <span className="min-w-0 flex-1">{toast.text}</span>
+            <span className="wrap-anywhere min-w-0 flex-1">{toast.text}</span>
             <button
               type="button"
               onClick={() => setToast(null)}
               aria-label="Dismiss notification"
-              className="-mr-1 rounded-md p-0.5 text-slate-400 hover:text-white"
+              className="-mr-1 rounded-md p-0.5 text-muted hover:text-fg"
             >
               <X size={15} />
             </button>
