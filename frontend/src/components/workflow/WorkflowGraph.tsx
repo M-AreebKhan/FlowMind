@@ -25,8 +25,8 @@ import type { Dependency, Task } from "@/lib/types";
 import { PRIORITY_COLOR, PriorityBadge, formatHours } from "../ui";
 
 /**
- * The interactive graph on the Study Path page (drawn with React Flow).
- *   - every open topic is a NODE (vertex)
+ * The interactive graph on the Plan page (drawn with React Flow).
+ *   - every open assignment is a NODE (vertex)
  *   - every prerequisite is an ARROW (directed edge)
  * Dragging from a node's right dot to another node's left dot calls onConnect.
  */
@@ -34,13 +34,13 @@ import { PRIORITY_COLOR, PriorityBadge, formatHours } from "../ui";
 type TaskNodeData = {
   task: Task;
   order: number | null; // step number in the generated plan (null = no plan yet)
-  blocked: boolean; // true when the topic is stuck in a circular dependency
-  critical: boolean; // true when the topic is on the critical path
+  blocked: boolean; // true when the assignment is stuck in a circular dependency
+  critical: boolean; // true when the assignment is on the critical path
 };
 
 type TaskFlowNode = Node<TaskNodeData, "task">;
 
-/** How one topic looks on the graph. */
+/** How one assignment looks on the graph. */
 function TaskNode({ data, selected }: NodeProps<TaskFlowNode>) {
   const { task, order, blocked, critical } = data;
 
@@ -59,7 +59,7 @@ function TaskNode({ data, selected }: NodeProps<TaskFlowNode>) {
       }`}
       style={{ borderLeftColor: PRIORITY_COLOR[task.priority], borderLeftWidth: 3 }}
     >
-      {/* Left dot: arrows END here ("this topic needs ... first") */}
+      {/* Left dot: arrows END here ("this assignment needs ... first") */}
       <Handle type="target" position={Position.Left} />
 
       <div className="flex items-center justify-between gap-2">
@@ -86,11 +86,11 @@ function TaskNode({ data, selected }: NodeProps<TaskFlowNode>) {
         <span className="text-[10px] font-medium tabular-nums text-fg-soft">{formatHours(task.hours)}</span>
         {critical && <span className="text-[10px] font-semibold text-warning-fg">Critical</span>}
         {task.status === "In Progress" && !critical && (
-          <span className="text-[10px] font-medium text-accent-fg">Studying</span>
+          <span className="text-[10px] font-medium text-accent-fg">In progress</span>
         )}
       </div>
 
-      {/* Right dot: arrows START here ("study this before ...") */}
+      {/* Right dot: arrows START here ("finish this before ...") */}
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -112,7 +112,7 @@ export function WorkflowGraph({
   dependencies: Dependency[];
   orderById: Map<number, number>;
   blockedIds: Set<number>;
-  criticalIds: Set<number>; // topics on the critical path
+  criticalIds: Set<number>; // assignments on the critical path
   criticalEdges: Set<string>; // its arrows, as "before->after"
   onConnect: (before: number, after: number) => void;
   onAutoArrange: () => void;
@@ -211,7 +211,7 @@ export function WorkflowGraph({
         <button
           type="button"
           onClick={onAutoArrange}
-          title="Line the topics up from left to right in prerequisite order"
+          title="Line the assignments up from left to right in prerequisite order"
           className="flex items-center gap-1.5 rounded-lg border border-line-strong bg-panel/90 px-2.5 py-1.5 text-xs font-medium text-fg shadow-lg backdrop-blur transition hover:border-accent/50 hover:text-accent-fg"
         >
           <LayoutGrid size={14} />

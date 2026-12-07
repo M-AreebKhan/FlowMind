@@ -1,6 +1,6 @@
-# 🎓 FlowMind — Smart Study Planner
+# 🎓 FlowMind — Student Workspace
 
-FlowMind is a full-stack study planner for university students. Add the topics you need to study, link their prerequisites ("study Recursion before Trees"), and FlowMind uses Data Structures and Algorithms (DSA) to plan the best order to study them in, shows your critical path, and has an AI study coach you can chat with.
+FlowMind is a full-stack workspace for university students. Manage your **assignments**, let Data Structures and Algorithms (DSA) **plan** the best order to do them in, keep your **notes** in course folders (SE, ISL, DSA, ...), and let AI turn your notes into **study-notes PDFs**. An AI study coach is one click away on every page.
 
 ## 🌐 Live Demo
 
@@ -10,32 +10,33 @@ FlowMind is a full-stack study planner for university students. Add the topics y
 
 ## ✨ Key Features
 
-- **Today** page: what to study next, study hours left, deadlines this week, progress
-- Study topics with a course, study hours, deadline and priority
-- Prerequisite graph you can draw by dragging between topics
-- Smart study plan: prerequisites first, then the earliest deadline (min-heap)
-- **Critical path**: the longest prerequisite chain, highlighted on the graph
-- Circular prerequisite detection (loops shown in red)
-- Find any topic by ID with a Binary Search Tree (shows the search path)
-- Activity timeline stored in a linked list, undo with a stack
-- **AI study coach** (OpenAI): ask what to study next, about deadlines, or to explain a topic
-- One-click sample DSA study plan for demos
-- Three colour themes (Midnight, Daylight, Ocean), works on phones
-- Cloud-hosted PostgreSQL database
+- **Today**: what to do next, hours of work left, deadlines this week, progress
+- **Assignments**: course, hours of work, deadline and priority; To do → In progress → Submitted
+- **Plan**: draw prerequisites ("finish the design doc before the final report") and get the best order:
+  prerequisites first, then the earliest deadline (min-heap), with the **critical path** highlighted
+- **Notes**: a folder per course (SE, ISL and DSA are created for you, add more any time)
+  - upload lecture **PDFs** or **type** notes
+  - tick notes and press **Summarize with AI** to get a **study-notes PDF** (overview, key points,
+    key terms, practice questions), saved in the same folder
+  - every note opens or downloads as a PDF
+  - **search all notes** with an inverted index
+- **AI study coach** (OpenAI): ask what to work on next, about deadlines, or to explain course content
+- Circular prerequisite detection, undo (stack), activity timeline (linked list), find by ID (BST)
+- One-click sample assignments for demos, three colour themes, works on phones
+- Everything (including PDFs) is stored in the database: SQLite locally, Neon PostgreSQL online
 
 ## 🧭 How to Use FlowMind
 
-The app has three pages, in the order you use them:
-
 | Page | What you do there |
 |---|---|
-| **Today** | See the next topics to study (press **Start** / **Done**), hours left, deadlines and recent activity. Empty? Press **Load sample plan** |
-| **Topics** | Add topics, set them to Not started / Studying / Done, delete them, and find any topic by ID |
-| **Study Path** | 1. Link prerequisites with arrows ("study A before B") → 2. Generate the plan → 3. Study from top to bottom |
+| **Today** | See what to do next (press **Start** / **Submit**), hours left, deadlines and recent activity. Empty? Press **Load sample assignments** |
+| **Assignments** | Add assignments, set them to To do / In progress / Submitted, delete them, and find any assignment by ID |
+| **Plan** | 1. Link prerequisites with arrows → 2. Generate the plan → 3. Work from top to bottom |
+| **Notes** | Pick a course folder → **Upload PDF** or **Write note** → tick notes → **Summarize with AI** → open or download the PDF |
 
-The **Ask AI** button (bottom right, on every page) opens the study coach. It knows your topics and plan, and can mark a topic as started or finished when you tell it.
+The **Ask AI** button (bottom right, on every page) opens the study coach. It knows your assignments, plan and course folders, and can mark an assignment as started or submitted when you tell it.
 
-If two topics wait for each other (a loop), the scheduler detects the cycle and marks them red on the graph. Press **Undo** to go back.
+If two assignments wait for each other (a loop), the scheduler detects the cycle and marks them red on the graph. Press **Undo** to go back.
 
 ## 🛠️ Tech Stack
 
@@ -44,7 +45,8 @@ If two topics wait for each other (a loop), the scheduler detects the cycle and 
 | Frontend | Next.js, React.js, TypeScript |
 | Styling | Tailwind CSS, Lucide Icons |
 | Graph Visualization | React Flow |
-| AI Assistant | OpenAI Agents SDK |
+| AI Assistant | OpenAI Agents SDK (chat + study-note summaries) |
+| PDFs | pypdf (read text), fpdf2 (create PDFs) |
 | Backend | Python, FastAPI |
 | ORM | SQLAlchemy |
 | Database | Neon PostgreSQL, SQLite (Local) |
@@ -56,15 +58,16 @@ If two topics wait for each other (a loop), the scheduler detects the cycle and 
 
 | Data Structure / Algorithm | Implementation | Code | Where you see it |
 |---|---|---|---|
-| Graph | Topics and their prerequisites | `backend/algorithms.py` → `build_graph` | Study Path, step 1 |
-| Adjacency List | Graph representation | `backend/algorithms.py` → `build_graph` | Study Path, step 1 |
-| Topological Sort | Valid study order (Kahn's algorithm) | `backend/algorithms.py` → `smart_schedule` | Study Path step 2, Today → Study next |
+| Graph | Assignments and their prerequisites | `backend/algorithms.py` → `build_graph` | Plan, step 1 |
+| Adjacency List | Graph representation | `backend/algorithms.py` → `build_graph` | Plan, step 1 |
+| Topological Sort | Valid order (Kahn's algorithm) | `backend/algorithms.py` → `smart_schedule` | Plan step 2, Today → Do next |
 | Min Heap | Earliest deadline first, then priority | `backend/algorithms.py` → `smart_schedule` | The plan order |
 | Critical Path (DP) | Longest prerequisite chain, O(V + E) | `backend/algorithms.py` → `critical_path` | Orange path on the graph, "critical" tags |
-| Cycle Detection | Impossible plans (loops) | `backend/algorithms.py` → `CircularDependencyError` | Red "In a loop" topics on the graph |
-| Stack | Undo | `frontend/src/lib/stack.ts` (also `ActionStack` in `algorithms.py`) | Study Path, **Undo** button |
+| Cycle Detection | Impossible plans (loops) | `backend/algorithms.py` → `CircularDependencyError` | Red "In a loop" assignments on the graph |
+| Inverted Index (hash map) | Search all notes: word → notes | `backend/algorithms.py` → `InvertedIndex` | Notes, **Search all notes** |
+| Stack | Undo | `frontend/src/lib/stack.ts` (also `ActionStack` in `algorithms.py`) | Plan, **Undo** button |
 | Singly Linked List | Activity history | `backend/algorithms.py` → `ActivityLinkedList` | Today, **Recent activity** |
-| Binary Search Tree | Find a topic by ID (balanced build) | `backend/algorithms.py` → `TaskBST` | Topics, **Find a topic by ID** (shows the search path) |
+| Binary Search Tree | Find an assignment by ID (balanced build) | `backend/algorithms.py` → `TaskBST` | Assignments, **Find an assignment by ID** (shows the search path) |
 
 Every DSA function in `backend/algorithms.py` has step-by-step comments, examples and its time complexity. Run the self-test to see each one work:
 
@@ -86,6 +89,9 @@ flowchart TD
     D --> H[Priority Scheduling]
     D --> T[Binary Search Tree]
     D --> C[Critical Path]
+    D --> I[Inverted Index]
+    B --> N[Notes: folders, PDFs]
+    N -->|summarize| O
     B --> A[AI Study Coach]
     A -->|Agents SDK| O[OpenAI]
 ```
@@ -95,28 +101,34 @@ flowchart TD
 ```text
 FlowMind/
 ├── backend/
-│   ├── main.py                  # FastAPI routes + database
+│   ├── main.py                  # FastAPI routes: assignments, plan, DSA, chat
+│   ├── database.py              # tables (tasks, folders, notes) + database connection
 │   ├── algorithms.py            # DSA engine (all data structures & algorithms)
+│   ├── notes/                   # course folders and notes
+│   │   ├── routes.py            # /folders, /notes, upload, summaries, search
+│   │   ├── pdf_tools.py         # read text from PDFs, create PDFs
+│   │   └── summarize.py         # AI study notes (OpenAI Agents SDK)
 │   ├── chat/                    # AI study coach (OpenAI Agents SDK)
 │   │   ├── config.py            # settings from backend/.env
 │   │   ├── setup.py             # connects to OpenAI once at start-up
 │   │   ├── coach.py             # the agent
-│   │   ├── prompts.py           # its instructions (topics + study plan)
-│   │   ├── tools.py             # set_topic_status tool
+│   │   ├── prompts.py           # its instructions (assignments, plan, folders)
+│   │   ├── tools.py             # set_assignment_status tool
 │   │   ├── guardrails.py        # blocks prompt-injection attempts
 │   │   ├── retry.py             # retries rate-limited calls
 │   │   └── service.py           # runs one chat turn, streams the reply
+│   ├── .env.example             # copy to .env and add your OpenAI key
 │   └── requirements.txt
 ├── frontend/
-│   ├── public/
 │   ├── src/
 │   │   ├── app/
 │   │   │   ├── layout.tsx       # wraps every page (sidebar + shared data + theme)
 │   │   │   ├── page.tsx         # Today
-│   │   │   ├── topics/          # Topics page (status, delete, BST search)
-│   │   │   └── path/            # Study Path page (graph, undo, plan, critical path)
-│   │   ├── components/          # sidebar, chat panel, dialog, UI pieces, graph
-│   │   └── lib/                 # API client, types, stack, themes, sample plan, helpers
+│   │   │   ├── assignments/     # Assignments page (status, delete, BST search)
+│   │   │   ├── plan/            # Plan page (graph, undo, plan, critical path)
+│   │   │   └── notes/           # Notes page (folders, upload, AI summaries, search)
+│   │   ├── components/          # sidebar, chat panel, dialogs, UI pieces, graph
+│   │   └── lib/                 # API client, types, stack, themes, sample data, helpers
 │   └── package.json
 ├── .gitignore
 └── README.md
@@ -184,7 +196,9 @@ OPENAI_API_KEY=your-openai-key
 OPENAI_MODEL=gpt-5.6-luna
 ```
 
-Without `OPENAI_API_KEY` the app works normally and the chat panel explains how to set it up. OpenAI bills per use.
+Without `OPENAI_API_KEY` the app works normally; the chat and **Summarize with AI** explain how to set it up. OpenAI bills per use.
+
+PDF uploads are limited to 4 MB (Vercel's request limit). Scanned PDFs without a text layer can be stored but not summarized or searched. Generated PDFs use a Latin font, so the AI writes Arabic terms in Latin letters (e.g. "Tawhid").
 
 Never commit database credentials or private environment files.
 

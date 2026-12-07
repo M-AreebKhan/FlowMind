@@ -1,23 +1,23 @@
 import type { NewTaskInput } from "./types";
 
 /**
- * A ready-made study plan for demos (the "Load sample plan" button).
+ * Ready-made assignments for demos (the "Load sample assignments" button).
  *
- * `daysLeft` becomes a real deadline when the plan is loaded.
- * `after` lists the topics (by their position in this list) that must be
- * studied first. These become the prerequisite arrows on the Study Path.
+ * `daysLeft` becomes a real deadline when they are loaded.
+ * `after` lists the assignments (by their position in this list) that must be
+ * finished first. These become the prerequisite arrows on the Plan page.
  */
 export const SAMPLE_PLAN: (Omit<NewTaskInput, "due"> & { daysLeft: number | null; after: number[] })[] = [
-  { title: "Arrays and Strings", course: "DSA", priority: "High", hours: 3, daysLeft: 3, after: [] },
-  { title: "Linked Lists", course: "DSA", priority: "Medium", hours: 3, daysLeft: 6, after: [0] },
-  { title: "Stacks and Queues", course: "DSA", priority: "Medium", hours: 2, daysLeft: 8, after: [1] },
-  { title: "Recursion", course: "DSA", priority: "High", hours: 3, daysLeft: 7, after: [0] },
-  { title: "Trees and BST", course: "DSA", priority: "High", hours: 4, daysLeft: 12, after: [3] },
-  { title: "Heaps and Priority Queues", course: "DSA", priority: "Medium", hours: 3, daysLeft: 15, after: [4] },
-  { title: "Graphs, BFS and DFS", course: "DSA", priority: "High", hours: 4, daysLeft: 18, after: [2, 4] },
-  { title: "Topological Sort", course: "DSA", priority: "Medium", hours: 2, daysLeft: 20, after: [6] },
-  { title: "Scrum and Jira basics", course: "Software Engineering", priority: "Medium", hours: 2, daysLeft: 5, after: [] },
-  { title: "Write user stories", course: "Software Engineering", priority: "Low", hours: 2, daysLeft: null, after: [8] },
+  { title: "Requirements document", course: "SE", priority: "High", hours: 4, daysLeft: 4, after: [] },
+  { title: "Use case diagrams", course: "SE", priority: "Medium", hours: 3, daysLeft: 7, after: [0] },
+  { title: "Design document", course: "SE", priority: "High", hours: 5, daysLeft: 11, after: [0, 1] },
+  { title: "Final project report", course: "SE", priority: "High", hours: 6, daysLeft: 20, after: [2] },
+  { title: "Essay outline: Seerah", course: "ISL", priority: "Medium", hours: 2, daysLeft: 5, after: [] },
+  { title: "Seerah essay (1500 words)", course: "ISL", priority: "Medium", hours: 4, daysLeft: 12, after: [4] },
+  { title: "Quiz prep: Pillars of Islam", course: "ISL", priority: "Low", hours: 2, daysLeft: 9, after: [] },
+  { title: "Lab 5: Linked lists", course: "DSA", priority: "High", hours: 3, daysLeft: 3, after: [] },
+  { title: "Lab 6: Stacks and queues", course: "DSA", priority: "Medium", hours: 3, daysLeft: 10, after: [7] },
+  { title: "DSA project: graph scheduler", course: "DSA", priority: "High", hours: 8, daysLeft: 22, after: [8] },
 ];
 
 /** Today + n days as "YYYY-MM-DD" (local time). */

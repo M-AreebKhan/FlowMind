@@ -35,7 +35,7 @@ import { CustomStack } from "@/lib/stack";
 import type { Dependency, ScheduleResult, Task } from "@/lib/types";
 
 // =====================================================================
-// STUDY PATH: 1. link prerequisites  ->  2. generate the plan  ->  3. follow it
+// PLAN: 1. link prerequisites  ->  2. generate the plan  ->  3. follow it
 // (this page replaces the old "Graph Studio" and "Smart Scheduler" pages)
 // =====================================================================
 
@@ -43,19 +43,19 @@ import type { Dependency, ScheduleResult, Task } from "@/lib/types";
 const ALGORITHM_STEPS = [
   {
     title: "Build a directed graph",
-    text: "Topics become vertices and prerequisites become edges, stored as an adjacency list.",
+    text: "Assignments become vertices and prerequisites become edges, stored as an adjacency list.",
   },
   {
     title: "Topological sort (Kahn's algorithm)",
-    text: "A topic becomes ready only when all of its prerequisites are done. Topics that wait for each other in a loop are detected as a cycle.",
+    text: "An assignment becomes ready only when all of its prerequisites are done. Assignments that wait for each other in a loop are detected as a cycle.",
   },
   {
     title: "Min-heap: earliest deadline first",
-    text: "When several topics are ready at the same time, the one due soonest goes first (then the higher priority).",
+    text: "When several assignments are ready at the same time, the one due soonest goes first (then the higher priority).",
   },
   {
     title: "Critical path (dynamic programming)",
-    text: "The chain of prerequisites with the most study hours. Falling behind on it delays everything after it.",
+    text: "The chain of prerequisites with the most work hours. Falling behind on it delays everything after it.",
   },
 ];
 
@@ -64,7 +64,7 @@ type Outcome =
   | { kind: "plan"; result: ScheduleResult; inputKey: string }
   | { kind: "error"; message: string; blockedIds: number[]; inputKey: string };
 
-export default function StudyPathPage() {
+export default function PlanPage() {
   const { tasks, loading, loadError, openNewTask, notify } = useTasks();
   const savedDependencies = useDependencies();
 
@@ -76,22 +76,22 @@ export default function StudyPathPage() {
   // DSA: Stack. Holds earlier versions of the prerequisites, for Undo.
   const undoStack = useRef(new CustomStack<Dependency[]>());
 
-  // Graph VERTICES: topics that still have to be studied (finished ones are left out).
+  // Graph VERTICES: assignments that still have to be done (submitted ones are left out).
   const activeTasks = useMemo(
     () => tasks.filter((task) => task.status !== "Completed").sort((a, b) => a.id - b.id),
     [tasks]
   );
   const activeIds = useMemo(() => new Set(activeTasks.map((task) => task.id)), [activeTasks]);
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
-  const titleOf = (id: number) => taskById.get(id)?.title ?? `Topic #${id}`;
+  const titleOf = (id: number) => taskById.get(id)?.title ?? `Assignment #${id}`;
 
-  // Graph EDGES: saved prerequisites whose two topics are both still open.
+  // Graph EDGES: saved prerequisites whose two assignments are both still open.
   const dependencies = useMemo(
     () => savedDependencies.filter((dep) => activeIds.has(dep.before) && activeIds.has(dep.after)),
     [savedDependencies, activeIds]
   );
 
-  // A plan only belongs to the exact topics + prerequisites it was made from.
+  // A plan only belongs to the exact assignments + prerequisites it was made from.
   // When either changes, the old result is hidden automatically.
   const inputKey = useMemo(
     () => JSON.stringify([activeTasks.map((task) => [task.id, task.priority, task.hours, task.due]), dependencies]),
@@ -107,7 +107,7 @@ export default function StudyPathPage() {
     [plan]
   );
   const blockedIds = useMemo(() => new Set<number>(failure ? failure.blockedIds : []), [failure]);
-  // Critical path: the topics on it, and its arrows as "before->after" keys.
+  // Critical path: the assignments on it, and its arrows as "before->after" keys.
   const criticalIds = useMemo(() => new Set<number>(plan ? plan.critical_path : []), [plan]);
   const criticalEdges = useMemo(() => {
     const path = plan ? plan.critical_path : [];
@@ -132,11 +132,11 @@ export default function StudyPathPage() {
   /** Add the arrow before -> after. Returns false if it is not allowed. */
   function connect(before: number, after: number): boolean {
     if (before === after) {
-      notify("A topic cannot be its own prerequisite.", "error");
+      notify("An assignment cannot be its own prerequisite.", "error");
       return false;
     }
     if (!activeIds.has(before) || !activeIds.has(after)) {
-      notify("Both topics must still be open (not done).", "error");
+      notify("Both assignments must still be open (not done).", "error");
       return false;
     }
     if (savedDependencies.some((dep) => dep.before === before && dep.after === after)) {
@@ -193,8 +193,8 @@ export default function StudyPathPage() {
     <>
       <PageHeader
         eyebrow="Plan"
-        title="Study Path"
-        description="Link topics to their prerequisites, then let FlowMind work out the best order to study them in."
+        title="Plan"
+        description="Link assignments to their prerequisites, then let FlowMind work out the best order to do them in."
       />
 
       {loadError && (
@@ -210,8 +210,8 @@ export default function StudyPathPage() {
           title="Link prerequisites"
           description={
             <>
-              Drag from the dot on the <b className="font-semibold text-fg">right</b> of a topic to the dot on
-              the <b className="font-semibold text-fg">left</b> of another. An arrow A → B means “study A
+              Drag from the dot on the <b className="font-semibold text-fg">right</b> of an assignment to the dot on
+              the <b className="font-semibold text-fg">left</b> of another. An arrow A → B means “finish A
               before B”.
             </>
           }
@@ -223,18 +223,18 @@ export default function StudyPathPage() {
             {loading ? (
               <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
                 <Loader2 size={17} className="animate-spin" />
-                Loading topics…
+                Loading assignments…
               </div>
             ) : activeTasks.length === 0 ? (
               <div className="flex h-full items-center justify-center">
                 <EmptyState
                   icon={GitBranch}
-                  title="No open topics yet"
-                  description="Add a few topics first (or load the sample plan on the Today page). Finished topics are left out of the plan."
+                  title="No open assignments yet"
+                  description="Add a few assignments first (or load the sample assignments on the Today page). Submitted assignments are left out of the plan."
                   action={
                     <button type="button" onClick={openNewTask} className={button.primary}>
                       <Plus size={16} />
-                      New topic
+                      New assignment
                     </button>
                   }
                 />
@@ -315,7 +315,7 @@ export default function StudyPathPage() {
               >
                 {failure.blockedIds.length > 0 ? (
                   <>
-                    These topics are in a loop (or wait for one), so they can never be studied:{" "}
+                    These assignments are in a loop (or wait for one), so they can never be done:{" "}
                     <b className="font-semibold">{failure.blockedIds.map(titleOf).join(", ")}</b>. They are marked red
                     on the graph. Remove one arrow of the loop, or press Undo.
                   </>
@@ -329,7 +329,7 @@ export default function StudyPathPage() {
 
         {/* ---------------- STEP 3: follow the order ---------------- */}
         <Card>
-          <CardHeader step={3} title="Your study plan" description="Study from top to bottom. Hours add up as you go." />
+          <CardHeader step={3} title="Your plan" description="Work from top to bottom. Hours add up as you go." />
           {plan ? (
             <PlanResult plan={plan} titleOf={titleOf} />
           ) : (
@@ -338,7 +338,7 @@ export default function StudyPathPage() {
               title={isOutdated ? "Something changed" : "No plan yet"}
               description={
                 isOutdated
-                  ? "Your topics or prerequisites changed since the last plan. Press “Generate plan” again."
+                  ? "Your assignments or prerequisites changed since the last plan. Press “Generate plan” again."
                   : "Press “Generate plan” and the recommended order appears here, also as step numbers on the graph."
               }
             />
@@ -426,15 +426,15 @@ function ConnectionsPanel({
         <div className="max-h-64 overflow-y-auto p-3">
           {dependencies.length === 0 ? (
             <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-xs leading-5 text-subtle">
-              No prerequisites yet. Drag between two topics on the graph, or use the form. Topics without
+              No prerequisites yet. Drag between two assignments on the graph, or use the form. Assignments without
               prerequisites can still be planned.
             </p>
           ) : (
-            <ul className="grid gap-1.5 xl:grid-cols-2">
+            <ul className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
               {dependencies.map((dep) => (
                 <li
                   key={`${dep.before}->${dep.after}`}
-                  className="flex items-center gap-2 rounded-lg border border-line bg-raised/60 py-1.5 pl-3 pr-1.5 text-xs"
+                  className="flex min-w-0 items-center gap-2 rounded-lg border border-line bg-raised/60 py-1.5 pl-3 pr-1.5 text-xs"
                 >
                   <span className="min-w-0 flex-1 truncate text-fg" title={titleOf(dep.before)}>
                     {titleOf(dep.before)}
@@ -460,8 +460,8 @@ function ConnectionsPanel({
 
       <form onSubmit={submit} className="space-y-2 p-4">
         <p className="text-xs font-medium text-fg-soft">Add a prerequisite without dragging</p>
-        <select value={first} onChange={(event) => setFirst(event.target.value)} aria-label="Topic to study first" className={selectClass}>
-          <option value="">First study…</option>
+        <select value={first} onChange={(event) => setFirst(event.target.value)} aria-label="Assignment to finish first" className={selectClass}>
+          <option value="">First finish…</option>
           {tasks.map((task) => (
             <option key={task.id} value={task.id}>
               #{task.id} {task.title}
@@ -471,8 +471,8 @@ function ConnectionsPanel({
         <div className="flex justify-center text-subtle">
           <ArrowDown size={14} />
         </div>
-        <select value={then} onChange={(event) => setThen(event.target.value)} aria-label="Topic to study after it" className={selectClass}>
-          <option value="">…then study</option>
+        <select value={then} onChange={(event) => setThen(event.target.value)} aria-label="Assignment to do after it" className={selectClass}>
+          <option value="">…then do</option>
           {tasks.map((task) => (
             <option key={task.id} value={task.id} disabled={String(task.id) === first}>
               #{task.id} {task.title}
@@ -533,7 +533,7 @@ function PlanResult({ plan, titleOf }: { plan: ScheduleResult; titleOf: (id: num
             {plan.critical_path.map(titleOf).join("  →  ")}
           </p>
           <p className="mt-1.5 text-[11px] leading-5 text-subtle">
-            The longest chain of prerequisites. These topics can&apos;t be skipped or reordered, so start them early.
+            The longest chain of prerequisites. These assignments can&apos;t be skipped or reordered, so start them early.
           </p>
         </div>
       )}
@@ -545,7 +545,7 @@ function PlanResult({ plan, titleOf }: { plan: ScheduleResult; titleOf: (id: num
           <dd className="mt-1 font-medium text-fg">{plan.algorithm}</dd>
         </div>
         <div>
-          <dt className="text-subtle">Topics (vertices)</dt>
+          <dt className="text-subtle">Assignments (vertices)</dt>
           <dd className="mt-1 font-medium tabular-nums text-fg">{plan.total_tasks}</dd>
         </div>
         <div>
@@ -553,7 +553,7 @@ function PlanResult({ plan, titleOf }: { plan: ScheduleResult; titleOf: (id: num
           <dd className="mt-1 font-medium tabular-nums text-fg">{plan.total_dependencies}</dd>
         </div>
         <div>
-          <dt className="text-subtle">Total study time</dt>
+          <dt className="text-subtle">Total work</dt>
           <dd className="mt-1 font-medium tabular-nums text-fg">{formatHours(plan.total_hours)}</dd>
         </div>
         <div>

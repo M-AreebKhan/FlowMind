@@ -34,13 +34,13 @@ import { formatDue, isOverdue, useNow } from "@/lib/time";
 import { STATUSES, STATUS_LABEL, type BstSearchResult, type Status, type Task } from "@/lib/types";
 
 // =====================================================================
-// TOPICS: list, filter, change status, delete, and find by ID (BST).
+// ASSIGNMENTS: list, filter, change status, delete, and find by ID (BST).
 // =====================================================================
 
 type Filter = "All" | Status;
 const FILTERS: Filter[] = ["All", ...STATUSES];
 
-export default function TopicsPage() {
+export default function AssignmentsPage() {
   const { tasks, loading, loadError, busyTaskId, refresh, updateStatus, deleteTask, openNewTask, loadSamplePlan } =
     useTasks();
   const now = useNow();
@@ -92,8 +92,8 @@ export default function TopicsPage() {
     <>
       <PageHeader
         eyebrow="Plan"
-        title="Topics"
-        description="Everything you need to study. Mark topics as Studying or Done, and find any topic by its ID."
+        title="Assignments"
+        description="All your assignments in one place. Mark them In progress or Submitted, and find any assignment by its ID."
         actions={
           <>
             <button type="button" onClick={() => void reload()} disabled={refreshing} className={button.secondary}>
@@ -102,7 +102,7 @@ export default function TopicsPage() {
             </button>
             <button type="button" onClick={openNewTask} className={button.primary}>
               <Plus size={17} />
-              New topic
+              New assignment
             </button>
           </>
         }
@@ -149,8 +149,8 @@ export default function TopicsPage() {
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search topic or course"
-              aria-label="Search topics"
+              placeholder="Search assignment or course"
+              aria-label="Search assignments"
               className={`${inputClass} h-9 pl-9`}
             />
           </div>
@@ -159,13 +159,13 @@ export default function TopicsPage() {
         {loading ? (
           <div className="flex items-center justify-center gap-2 p-14 text-sm text-muted">
             <Loader2 size={17} className="animate-spin" />
-            Loading topics…
+            Loading assignments…
           </div>
         ) : tasks.length === 0 ? (
           <EmptyState
             icon={BookOpen}
-            title="No topics yet"
-            description="Topics are the vertices of your study graph. Add your own, or load the sample DSA plan."
+            title="No assignments yet"
+            description="Assignments are the vertices of your plan graph. Add your own, or load the sample assignments."
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <button
@@ -179,11 +179,11 @@ export default function TopicsPage() {
                   className={button.primary}
                 >
                   {loadingSample ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                  Load sample plan
+                  Load sample assignments
                 </button>
                 <button type="button" onClick={openNewTask} className={button.secondary}>
                   <Plus size={16} />
-                  Add a topic
+                  Add an assignment
                 </button>
               </div>
             }
@@ -191,7 +191,7 @@ export default function TopicsPage() {
         ) : visibleTasks.length === 0 ? (
           <EmptyState
             icon={SearchX}
-            title="No topics match"
+            title="No assignments match"
             description="Try another status filter or search word."
             action={
               <button
@@ -222,7 +222,7 @@ export default function TopicsPage() {
               <thead className="bg-fg/[0.02] text-[11px] uppercase tracking-wider text-subtle">
                 <tr className="border-b border-line">
                   <th className="px-4 py-3 font-medium">ID</th>
-                  <th className="px-4 py-3 font-medium">Topic</th>
+                  <th className="px-4 py-3 font-medium">Assignment</th>
                   <th className="px-4 py-3 font-medium">Priority</th>
                   <th className="px-4 py-3 font-medium">Hours</th>
                   <th className="px-4 py-3 font-medium">Status</th>
@@ -348,7 +348,7 @@ function TaskRow({
           onClick={onDelete}
           disabled={busy}
           aria-label={`Delete ${task.title}`}
-          title="Delete topic"
+          title="Delete assignment"
           className={button.iconDanger}
         >
           <Trash2 size={16} />
@@ -375,7 +375,7 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
     const id = Number(value);
     if (!Number.isInteger(id) || id < 1) {
       setResult(null);
-      setError("Type a topic ID: a whole number such as 3.");
+      setError("Type an assignment ID: a whole number such as 3.");
       return;
     }
 
@@ -398,15 +398,15 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
     <Card>
       <CardHeader
         icon={Hash}
-        title="Find a topic by ID"
-        description="The backend puts all topic IDs in a balanced Binary Search Tree, then walks down from the root: smaller IDs go left, bigger IDs go right."
+        title="Find an assignment by ID"
+        description="The backend puts all assignment IDs in a balanced Binary Search Tree, then walks down from the root: smaller IDs go left, bigger IDs go right."
         aside={<DsaTag>Binary search tree · O(log n)</DsaTag>}
       />
 
       <div className="p-5">
         <form onSubmit={(event) => void search(event)} className="flex flex-wrap gap-2">
           <label htmlFor={inputId} className="sr-only">
-            Topic ID
+            Assignment ID
           </label>
           <div className="relative w-full min-w-0 sm:w-52">
             <Hash size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
@@ -418,7 +418,7 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
               step={1}
               value={value}
               onChange={(event) => setValue(event.target.value)}
-              placeholder="Topic ID, e.g. 3"
+              placeholder="Assignment ID, e.g. 3"
               className={`${inputClass} pl-9`}
             />
           </div>

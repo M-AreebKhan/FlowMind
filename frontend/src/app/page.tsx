@@ -38,8 +38,8 @@ import { formatDue, isOverdue, timeAgo, useNow } from "@/lib/time";
 import type { ActivityHistory, ActivityItem, ScheduleItem, Task } from "@/lib/types";
 
 // =====================================================================
-// TODAY: what to study next (from the scheduler's min-heap), progress,
-// study hours left, how FlowMind works and the activity feed.
+// TODAY: what to do next (from the scheduler's min-heap), progress,
+// work hours left, how FlowMind works and the activity feed.
 // =====================================================================
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -47,7 +47,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 type Counts = {
   total: number;
   open: number;
-  studying: number;
+  inProgress: number;
   done: number;
   overdue: number;
   dueThisWeek: number;
@@ -67,7 +67,7 @@ export default function TodayPage() {
   const [loadingSample, setLoadingSample] = useState(false);
 
   const counts = useMemo<Counts>(() => {
-    const result: Counts = { total: tasks.length, open: 0, studying: 0, done: 0, overdue: 0, dueThisWeek: 0, hoursTotal: 0, hoursLeft: 0 };
+    const result: Counts = { total: tasks.length, open: 0, inProgress: 0, done: 0, overdue: 0, dueThisWeek: 0, hoursTotal: 0, hoursLeft: 0 };
     for (const task of tasks) {
       result.hoursTotal += task.hours;
       if (task.status === "Completed") {
@@ -76,7 +76,7 @@ export default function TodayPage() {
       }
       result.open += 1;
       result.hoursLeft += task.hours;
-      if (task.status === "In Progress") result.studying += 1;
+      if (task.status === "In Progress") result.inProgress += 1;
       if (isOverdue(task, now)) result.overdue += 1;
       const due = Date.parse(`${task.due}T23:59:59`);
       if (now && !Number.isNaN(due) && due >= now && due - now <= WEEK) result.dueThisWeek += 1;
@@ -84,7 +84,7 @@ export default function TodayPage() {
     return result;
   }, [tasks, now]);
 
-  // Prerequisites between topics that are both still open (same rule as the Study Path page).
+  // Prerequisites between assignments that are both still open (same rule as the Plan page).
   const planKey = useMemo(() => {
     const openIds = new Set(tasks.filter((task) => task.status !== "Completed").map((task) => task.id));
     return JSON.stringify(savedDependencies.filter((dep) => openIds.has(dep.before) && openIds.has(dep.after)));
@@ -110,8 +110,8 @@ export default function TodayPage() {
     };
   }, [revision]);
 
-  // DSA 4-7 (graph + Kahn + min-heap): ask the scheduler for the study plan,
-  // then show its first few topics as "Study next".
+  // DSA 4-7 (graph + Kahn + min-heap): ask the scheduler for the plan,
+  // then show its first few assignments as "Do next".
   useEffect(() => {
     if (loading) return;
     let cancelled = false;
@@ -128,8 +128,8 @@ export default function TodayPage() {
         setPlan(null);
         setPlanError(
           error instanceof ApiError && error.blockedTaskIds.length > 0
-            ? "Your prerequisites contain a loop, so no plan is possible. Fix it on the Study Path page."
-            : errorMessage(error, "Unable to build the study plan.")
+            ? "Your prerequisites contain a loop, so no plan is possible. Fix it on the Plan page."
+            : errorMessage(error, "Unable to build the plan.")
         );
       });
     return () => {
@@ -145,7 +145,7 @@ export default function TodayPage() {
 
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const latestActivity = history ? [...history.activities].reverse().slice(0, 6) : [];
-  const nextTopic = plan && plan.length > 0 ? plan[0] : null;
+  const nextAssignment = plan && plan.length > 0 ? plan[0] : null;
 
   return (
     <>
@@ -169,14 +169,14 @@ export default function TodayPage() {
         counts={counts}
         loading={loading}
         now={now}
-        nextTitle={nextTopic?.title ?? null}
-        onAddTopic={openNewTask}
+        nextTitle={nextAssignment?.title ?? null}
+        onAddAssignment={openNewTask}
         onLoadSample={() => void loadSample()}
         loadingSample={loadingSample}
       />
 
       <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Topics" value={String(counts.total)} hint="In your plan" icon={BookOpen} tone="brand" share={100} loading={loading} />
+        <StatCard label="Assignments" value={String(counts.total)} hint="In your plan" icon={BookOpen} tone="brand" share={100} loading={loading} />
         <StatCard
           label="Hours left"
           value={formatHours(counts.hoursLeft)}
@@ -187,18 +187,18 @@ export default function TodayPage() {
           loading={loading}
         />
         <StatCard
-          label="Studying"
-          value={String(counts.studying)}
-          hint="Started, not finished"
+          label="In progress"
+          value={String(counts.inProgress)}
+          hint="Started, not handed in"
           icon={Clock3}
           tone="accent"
-          share={counts.total ? (counts.studying / counts.total) * 100 : 0}
+          share={counts.total ? (counts.inProgress / counts.total) * 100 : 0}
           loading={loading}
         />
         <StatCard
-          label="Done"
+          label="Submitted"
           value={String(counts.done)}
-          hint="Topics finished"
+          hint="Handed in"
           icon={CheckCircle2}
           tone="success"
           share={counts.total ? (counts.done / counts.total) * 100 : 0}
@@ -207,27 +207,27 @@ export default function TodayPage() {
       </div>
 
       <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <StudyNext
+        <UpNext
           items={plan ? plan.slice(0, 4) : null}
           error={planError}
           loading={loading}
           now={now}
-          hasTopics={counts.total > 0}
+          hasAssignments={counts.total > 0}
           taskById={taskById}
-          onAddTopic={openNewTask}
+          onAddAssignment={openNewTask}
           onLoadSample={() => void loadSample()}
           loadingSample={loadingSample}
         />
         <ActivityCard history={history} items={latestActivity} error={historyError} now={now} />
       </div>
 
-      <HowItWorks topicCount={counts.total} openCount={counts.open} prerequisiteCount={prerequisiteCount} onAddTopic={openNewTask} />
+      <HowItWorks assignmentCount={counts.total} openCount={counts.open} prerequisiteCount={prerequisiteCount} onAddAssignment={openNewTask} />
     </>
   );
 }
 
 // ---------------------------------------------------------------------
-// Hero: date, next topic, quick summary and a big progress ring
+// Hero: date, next assignment, quick summary and a big progress ring
 // ---------------------------------------------------------------------
 
 function Hero({
@@ -235,7 +235,7 @@ function Hero({
   loading,
   now,
   nextTitle,
-  onAddTopic,
+  onAddAssignment,
   onLoadSample,
   loadingSample,
 }: {
@@ -243,7 +243,7 @@ function Hero({
   loading: boolean;
   now: number;
   nextTitle: string | null;
-  onAddTopic: () => void;
+  onAddAssignment: () => void;
   onLoadSample: () => void;
   loadingSample: boolean;
 }) {
@@ -252,9 +252,9 @@ function Hero({
     ? new Date(now).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
     : "Today";
 
-  let headline = "Let's build your study plan";
-  if (loading) headline = "Loading your study plan…";
-  else if (counts.total > 0 && counts.open === 0) headline = "Every topic is done. Great work!";
+  let headline = "Let's build your plan";
+  if (loading) headline = "Loading your plan…";
+  else if (counts.total > 0 && counts.open === 0) headline = "Every assignment is done. Great work!";
   else if (nextTitle) headline = `Next up: ${nextTitle}`;
 
   return (
@@ -269,12 +269,12 @@ function Hero({
           <h1 className="wrap-anywhere mt-2 text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{headline}</h1>
           <p className="mt-2 max-w-lg text-sm leading-6 text-muted">
             {counts.total === 0 && !loading
-              ? "Add the topics you need to study, link their prerequisites, and FlowMind plans the best order using graph algorithms."
-              : `${counts.open} topic${counts.open === 1 ? "" : "s"} left · ${formatHours(counts.hoursLeft)} of study to go.`}
+              ? "Add your assignments, link the ones that depend on each other, and FlowMind plans the best order using graph algorithms."
+              : `${counts.open} assignment${counts.open === 1 ? "" : "s"} left · ${formatHours(counts.hoursLeft)} of work to go.`}
           </p>
 
           <div className="mt-4 flex flex-wrap gap-2 text-xs">
-            <HeroChip label="studying" value={counts.studying} className="bg-accent/12 text-accent-fg" />
+            <HeroChip label="in progress" value={counts.inProgress} className="bg-accent/12 text-accent-fg" />
             <HeroChip label="due this week" value={counts.dueThisWeek} className={counts.dueThisWeek ? "bg-warning/12 text-warning-fg" : "bg-fg/[0.06] text-muted"} />
             <HeroChip label="overdue" value={counts.overdue} className={counts.overdue ? "bg-danger/12 text-danger-fg" : "bg-fg/[0.06] text-muted"} />
           </div>
@@ -284,22 +284,22 @@ function Hero({
               <>
                 <button type="button" onClick={onLoadSample} disabled={loadingSample} className={button.primary}>
                   {loadingSample ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                  {loadingSample ? "Loading…" : "Load sample plan"}
+                  {loadingSample ? "Loading…" : "Load sample assignments"}
                 </button>
-                <button type="button" onClick={onAddTopic} className={button.secondary}>
+                <button type="button" onClick={onAddAssignment} className={button.secondary}>
                   <Plus size={16} />
-                  Add my own topic
+                  Add my own assignment
                 </button>
               </>
             ) : (
               <>
-                <button type="button" onClick={onAddTopic} className={button.primary}>
+                <button type="button" onClick={onAddAssignment} className={button.primary}>
                   <Plus size={17} />
-                  New topic
+                  New assignment
                 </button>
-                <Link href="/path" className={button.secondary}>
+                <Link href="/plan" className={button.secondary}>
                   <Route size={16} />
-                  Open study path
+                  Open plan
                 </Link>
               </>
             )}
@@ -320,7 +320,7 @@ function HeroChip({ label, value, className }: { label: string; value: number; c
   );
 }
 
-/** Circle that fills up (in the theme gradient) as topics are completed. */
+/** Circle that fills up (in the theme gradient) as assignments are completed. */
 function ProgressRing({ percent, done, total }: { percent: number; done: number; total: number }) {
   return (
     <div className="mx-auto flex flex-col items-center md:mx-0">
@@ -330,7 +330,7 @@ function ProgressRing({ percent, done, total }: { percent: number; done: number;
           background: `conic-gradient(var(--accent), var(--accent-2) ${percent}%, color-mix(in oklab, var(--fg) 8%, transparent) ${percent}%)`,
         }}
         role="img"
-        aria-label={`${percent}% of topics done`}
+        aria-label={`${percent}% of assignments done`}
       >
         <div className="flex h-full w-full flex-col items-center justify-center rounded-full bg-panel">
           <span className="text-3xl font-semibold tabular-nums tracking-tight text-fg">{percent}%</span>
@@ -338,7 +338,7 @@ function ProgressRing({ percent, done, total }: { percent: number; done: number;
         </div>
       </div>
       <p className="mt-3 text-xs text-muted">
-        <span className="font-semibold tabular-nums text-fg">{done}</span> of <span className="tabular-nums">{total}</span> topics
+        <span className="font-semibold tabular-nums text-fg">{done}</span> of <span className="tabular-nums">{total}</span> assignments
         finished
       </p>
     </div>
@@ -393,17 +393,17 @@ function StatCard({
 }
 
 // ---------------------------------------------------------------------
-// Study next = the first topics of the scheduler's plan (min-heap order)
+// Do next = the first assignments of the scheduler's plan (min-heap order)
 // ---------------------------------------------------------------------
 
-function StudyNext({
+function UpNext({
   items,
   error,
   loading,
   now,
-  hasTopics,
+  hasAssignments,
   taskById,
-  onAddTopic,
+  onAddAssignment,
   onLoadSample,
   loadingSample,
 }: {
@@ -411,9 +411,9 @@ function StudyNext({
   error: string;
   loading: boolean;
   now: number;
-  hasTopics: boolean;
+  hasAssignments: boolean;
   taskById: Map<number, Task>;
-  onAddTopic: () => void;
+  onAddAssignment: () => void;
   onLoadSample: () => void;
   loadingSample: boolean;
 }) {
@@ -423,7 +423,7 @@ function StudyNext({
     <Card>
       <CardHeader
         icon={Flame}
-        title="Study next"
+        title="Do next"
         description="In the order the scheduler picked: prerequisites first, then the earliest deadline."
         aside={
           <>
@@ -435,7 +435,7 @@ function StudyNext({
 
       {error ? (
         <div className="p-5">
-          <Alert tone="error" action={<Link href="/path" className={button.secondary}>Fix it</Link>}>
+          <Alert tone="error" action={<Link href="/plan" className={button.secondary}>Fix it</Link>}>
             {error}
           </Alert>
         </div>
@@ -447,22 +447,22 @@ function StudyNext({
       ) : items.length === 0 ? (
         <EmptyState
           icon={BookOpen}
-          title={hasTopics ? "Nothing left to study" : "No topics yet"}
+          title={hasAssignments ? "Nothing left to do" : "No assignments yet"}
           description={
-            hasTopics
-              ? "Every topic is done. Add new topics when your next course starts."
-              : "Load the sample DSA plan to see FlowMind in action, or add your own topics."
+            hasAssignments
+              ? "Every assignment is done. Add new assignments when your next course starts."
+              : "Load the sample DSA plan to see FlowMind in action, or add your own assignments."
           }
           action={
-            hasTopics ? (
-              <button type="button" onClick={onAddTopic} className={button.primary}>
+            hasAssignments ? (
+              <button type="button" onClick={onAddAssignment} className={button.primary}>
                 <Plus size={16} />
-                New topic
+                New assignment
               </button>
             ) : (
               <button type="button" onClick={onLoadSample} disabled={loadingSample} className={button.primary}>
                 {loadingSample ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                Load sample plan
+                Load sample assignments
               </button>
             )
           }
@@ -473,7 +473,7 @@ function StudyNext({
             const task = taskById.get(item.id);
             if (!task) return null;
             const overdue = isOverdue(task, now);
-            const studying = task.status === "In Progress";
+            const inProgress = task.status === "In Progress";
 
             return (
               <li key={item.id} className="flex items-center gap-3 px-5 py-3.5 transition hover:bg-fg/[0.02]">
@@ -491,23 +491,23 @@ function StudyNext({
                       {task.due === "Not set" ? "no deadline" : `due ${formatDue(task.due)}`}
                     </span>
                     {item.on_critical_path && <span className="font-medium text-warning-fg">critical</span>}
-                    {studying && <span className="font-medium text-accent-fg">studying</span>}
+                    {inProgress && <span className="font-medium text-accent-fg">in progress</span>}
                   </p>
                 </div>
                 <button
                   type="button"
                   disabled={busyTaskId === task.id}
-                  onClick={() => void updateStatus(task, studying ? "Completed" : "In Progress")}
-                  className={`${studying ? button.primary : button.secondary} h-9 px-3`}
+                  onClick={() => void updateStatus(task, inProgress ? "Completed" : "In Progress")}
+                  className={`${inProgress ? button.primary : button.secondary} h-9 px-3`}
                 >
                   {busyTaskId === task.id ? (
                     <Loader2 size={15} className="animate-spin" />
-                  ) : studying ? (
+                  ) : inProgress ? (
                     <Check size={15} />
                   ) : (
                     <Play size={14} />
                   )}
-                  <span className="hidden sm:inline">{studying ? "Done" : "Start"}</span>
+                  <span className="hidden sm:inline">{inProgress ? "Submit" : "Start"}</span>
                 </button>
               </li>
             );
@@ -517,8 +517,8 @@ function StudyNext({
 
       {items && items.length > 0 && (
         <div className="border-t border-line px-5 py-3">
-          <Link href="/path" className="inline-flex items-center gap-1.5 text-xs font-medium text-accent-fg hover:underline">
-            See the whole study path
+          <Link href="/plan" className="inline-flex items-center gap-1.5 text-xs font-medium text-accent-fg hover:underline">
+            See the whole plan
             <ArrowRight size={13} />
           </Link>
         </div>
@@ -532,53 +532,53 @@ function StudyNext({
 // ---------------------------------------------------------------------
 
 function HowItWorks({
-  topicCount,
+  assignmentCount,
   openCount,
   prerequisiteCount,
-  onAddTopic,
+  onAddAssignment,
 }: {
-  topicCount: number;
+  assignmentCount: number;
   openCount: number;
   prerequisiteCount: number;
-  onAddTopic: () => void;
+  onAddAssignment: () => void;
 }) {
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   const steps = [
     {
-      title: "Add your topics",
-      text: "Each topic gets a course, study hours, a deadline and a priority.",
-      status: topicCount ? `${plural(topicCount, "topic")} added` : "No topics yet",
-      done: topicCount > 0,
+      title: "Add your assignments",
+      text: "Each assignment gets a course, work hours, a deadline and a priority.",
+      status: assignmentCount ? `${plural(assignmentCount, "assignment")} added` : "No assignments yet",
+      done: assignmentCount > 0,
       dsa: [] as string[],
       action: (
-        <button type="button" onClick={onAddTopic} className={`${button.secondary} h-9 px-3`}>
+        <button type="button" onClick={onAddAssignment} className={`${button.secondary} h-9 px-3`}>
           <Plus size={15} />
-          Add topic
+          Add assignment
         </button>
       ),
     },
     {
       title: "Link prerequisites",
-      text: "Draw arrows for “study this before that”, e.g. Recursion → Trees.",
+      text: "Draw arrows for “finish this before that”, e.g. Design doc → Final report.",
       status: prerequisiteCount ? plural(prerequisiteCount, "prerequisite") : "No prerequisites yet",
       done: prerequisiteCount > 0,
       dsa: ["Directed graph"],
       action: (
-        <Link href="/path" className={`${button.secondary} h-9 px-3`}>
-          Open study path
+        <Link href="/plan" className={`${button.secondary} h-9 px-3`}>
+          Open plan
           <ArrowRight size={15} />
         </Link>
       ),
     },
     {
-      title: "Get your study plan",
+      title: "Get your plan",
       text: "Prerequisites first, then the earliest deadline. The longest chain is your critical path.",
-      status: openCount ? `${plural(openCount, "topic")} to plan` : "Needs topics",
+      status: openCount ? `${plural(openCount, "assignment")} to plan` : "Needs assignments",
       done: false,
       dsa: ["Topological sort", "Min-heap", "Critical path"],
       action: (
-        <Link href="/path#generate" className={`${button.primary} h-9 px-3`}>
+        <Link href="/plan#generate" className={`${button.primary} h-9 px-3`}>
           <Sparkles size={15} />
           Plan
         </Link>
@@ -588,7 +588,7 @@ function HowItWorks({
 
   return (
     <Card className="mt-6">
-      <CardHeader icon={Route} title="How FlowMind works" description="Three steps from a list of topics to a smart study plan." />
+      <CardHeader icon={Route} title="How FlowMind works" description="Three steps from a list of assignments to a smart plan." />
       {/* Three columns only when there is room (lg); stacked on tablets and phones. */}
       <ol className="grid gap-px overflow-hidden rounded-b-2xl bg-line lg:grid-cols-3">
         {steps.map((step, index) => (
@@ -652,7 +652,7 @@ function ActivityCard({
           Loading activity…
         </div>
       ) : items.length === 0 ? (
-        <EmptyState icon={History} title="No activity yet" description="Add, start or finish a topic and it will show up here." />
+        <EmptyState icon={History} title="No activity yet" description="Add, start or finish an assignment and it will show up here." />
       ) : (
         // A timeline: the vertical line links the nodes, like the "next" pointers of a linked list.
         <ol className="relative px-5 py-4">
@@ -673,11 +673,11 @@ function ActivityCard({
   );
 }
 
-/** Backend wording ("Status changed to In Progress") -> study wording ("Started"). */
+/** Backend wording ("Status changed to In Progress") -> friendly wording ("Started"). */
 function activityLabel(action: string): string {
   if (action === "Created") return "Added";
-  if (action.endsWith("In Progress")) return "Started studying";
-  if (action.endsWith("Completed")) return "Finished";
+  if (action.endsWith("In Progress")) return "Started";
+  if (action.endsWith("Completed")) return "Submitted";
   if (action.endsWith("Pending")) return "Moved back to not started";
   return action;
 }

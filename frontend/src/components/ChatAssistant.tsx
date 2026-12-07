@@ -13,14 +13,14 @@ import { button } from "./ui";
  *
  * The browser keeps the conversation and sends it (with the prerequisites)
  * to the backend on every message. The backend asks OpenAI, using the
- * student's topics and the study plan from the DSA engine, and streams the
+ * student's assignments and the plan from the DSA engine, and streams the
  * reply back word by word. The OpenAI key never reaches the browser.
  */
 
 type Bubble = ChatMessage & { failed?: boolean };
 
 const SUGGESTIONS = [
-  "What should I study next?",
+  "What should I work on next?",
   "Which deadlines are coming up?",
   "Explain recursion simply",
   "How does my critical path work?",
@@ -76,7 +76,7 @@ export function ChatAssistant() {
         if (event.type === "delta") updateLast((b) => ({ ...b, content: b.content + event.text }));
         if (event.type === "replace") updateLast((b) => ({ ...b, content: event.text }));
         if (event.type === "error") updateLast((b) => ({ ...b, content: event.text, failed: true }));
-        // The coach changed a topic (e.g. "I finished Arrays"): reload the data on every page.
+        // The coach changed an assignment (e.g. "I submitted the essay"): reload the data on every page.
         if (event.type === "done" && event.changed) void refresh();
       });
     } catch (error) {
@@ -125,7 +125,7 @@ export function ChatAssistant() {
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-fg">Study coach</p>
-              <p className="truncate text-[11px] text-subtle">AI by OpenAI · knows your topics and plan</p>
+              <p className="truncate text-[11px] text-subtle">AI by OpenAI · knows your assignments and plan</p>
             </div>
             {messages.length > 0 && (
               <button
@@ -153,7 +153,7 @@ export function ChatAssistant() {
                 </span>
                 <p className="mt-3 text-sm font-semibold text-fg">Hi! I&apos;m your study coach.</p>
                 <p className="mx-auto mt-1 max-w-xs text-xs leading-5 text-muted">
-                  Ask what to study next, about your deadlines, or to explain a topic. Tell me when you finish a topic
+                  Ask what to work on next, about your deadlines, or to explain course content. Tell me when you submit an assignment
                   and I&apos;ll mark it done.
                 </p>
                 <div className="mt-5 flex flex-wrap justify-center gap-2">

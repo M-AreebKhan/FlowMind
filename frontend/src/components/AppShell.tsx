@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, GraduationCap, Plus, RefreshCw, Route, Sun } from "lucide-react";
+import { BookOpen, FolderOpen, GraduationCap, Plus, RefreshCw, Route, Sun } from "lucide-react";
 import { ChatAssistant } from "./ChatAssistant";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { useTasks } from "./TasksProvider";
@@ -12,12 +12,15 @@ import { button } from "./ui";
 /**
  * The frame around every page: the sidebar on desktop, a top bar on phones.
  * FlowMind has three pages, and the order is the order you use them in:
- *   Today (what to study now) -> Topics (add & track) -> Study Path (prerequisites & plan)
+ *   Today (what to do now) -> Assignments (add & track) -> Plan (prerequisites & plan)
+ *   + Notes (course folders, PDFs and AI study notes)
  */
 const NAV_ITEMS = [
-  { href: "/", label: "Today", hint: "What to study now", icon: Sun },
-  { href: "/topics", label: "Topics", hint: "Add and track", icon: BookOpen },
-  { href: "/path", label: "Study Path", hint: "Prerequisites and plan", icon: Route },
+  { href: "/", label: "Today", hint: "What to do next", icon: Sun },
+  // `short` is used in the phone top bar, where four full names do not fit.
+  { href: "/assignments", label: "Assignments", short: "Tasks", hint: "Add and track", icon: BookOpen },
+  { href: "/plan", label: "Plan", hint: "Prerequisites and plan", icon: Route },
+  { href: "/notes", label: "Notes", hint: "Course folders and PDFs", icon: FolderOpen },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -38,7 +41,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="px-4">
           <button type="button" onClick={openNewTask} className={`${button.primary} w-full`}>
             <Plus size={17} />
-            New topic
+            New assignment
           </button>
         </div>
 
@@ -75,10 +78,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                       <span className="block truncate text-sm font-medium">{item.label}</span>
                       <span className="block truncate text-[11px] text-subtle">{item.hint}</span>
                     </span>
-                    {item.href === "/topics" && !loading && (
+                    {item.href === "/assignments" && !loading && (
                       <span
                         className="rounded-md bg-fg/[0.07] px-1.5 py-0.5 text-[11px] tabular-nums text-fg-soft"
-                        title="Topics left to study"
+                        title="Assignments still to do"
                       >
                         {openCount}
                       </span>
@@ -105,9 +108,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Brand compact />
           <div className="flex min-w-0 items-center gap-2">
             <ThemeSwitcher compact />
-            <button type="button" onClick={openNewTask} className={`${button.primary} h-9 px-3`} aria-label="New topic">
+            <button type="button" onClick={openNewTask} className={`${button.primary} h-9 px-3`} aria-label="New assignment">
               <Plus size={16} />
-              <span className="hidden min-[400px]:inline">New topic</span>
+              <span className="hidden min-[400px]:inline">New assignment</span>
             </button>
           </div>
         </div>
@@ -123,7 +126,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   active ? "bg-accent/15 text-fg" : "text-muted hover:bg-fg/[0.04]"
                 }`}
               >
-                {item.label}
+                {"short" in item ? item.short : item.label}
               </Link>
             );
           })}
@@ -158,7 +161,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
       </span>
       <span className="min-w-0">
         <span className="block truncate text-[15px] font-semibold tracking-tight text-fg">FlowMind</span>
-        {!compact && <span className="block truncate text-[11px] text-subtle">Smart study planner</span>}
+        {!compact && <span className="block truncate text-[11px] text-subtle">Assignments, plans and notes</span>}
       </span>
     </Link>
   );

@@ -4,7 +4,7 @@ Events (each becomes one Server-Sent Event):
   start   {}                               the reply is starting
   delta   {"text"}                         the next piece of the reply, as the model writes it
   replace {"text", "reason"}               a guardrail stopped the message: show this instead
-  done    {"actions", "changed"}           the reply is complete; changed = a topic was updated (reload the data)
+  done    {"actions", "changed"}           the reply is complete; changed = an assignment was updated (reload the data)
   error   {"text"}                         something failed: show this
 
 Memory: the website sends the recent messages with every request (the backend stores no chat history). That keeps
@@ -42,7 +42,7 @@ def study_plan(topics: list[dict[str, Any]], dependencies: list[dict[str, int]])
     open_ids = {t["id"] for t in open_topics}
     edges = [d for d in dependencies if d["before"] in open_ids and d["after"] in open_ids]
     if not open_topics:
-        return None, "there are no open topics"
+        return None, "there are no open assignments"
     try:
         return smart_schedule(open_topics, edges), ""
     except CircularDependencyError as error:
@@ -61,6 +61,7 @@ async def run_turn(
     dependencies: list[dict[str, int]],
     open_session: Callable[[], Any],
     record_activity: Callable[[str, int, str], None],
+    folders: list[str] | None = None,
 ) -> AsyncIterator[Event]:
     """`messages` is the conversation so far, oldest first, ending with the student's new message."""
     settings = get_settings()
@@ -71,6 +72,7 @@ async def run_turn(
         topics=topics,
         plan=plan,
         plan_problem=problem,
+        folders=folders or [],
     )
     history = messages[-settings.chat_history_items :]
     run_input: list[Any] = [{"role": m["role"], "content": m["content"]} for m in history]

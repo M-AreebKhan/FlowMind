@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { Loader2, Sparkles, X } from "lucide-react";
-import { errorMessage } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import { COURSE_SUGGESTIONS, PRIORITIES, type NewTaskInput, type Priority } from "@/lib/types";
 import { button, inputClass } from "./ui";
 
@@ -11,7 +11,7 @@ type FormState = Omit<NewTaskInput, "hours"> & { hours: string };
 
 const EMPTY_FORM: FormState = {
   title: "",
-  course: "DSA",
+  course: "SE",
   priority: "Medium",
   hours: "2",
   due: "",
@@ -23,7 +23,7 @@ const priorityChoice: Record<Priority, string> = {
   Low: "border-info/50 bg-info/12 text-info-fg",
 };
 
-/** The "New topic" dialog. Opened from the sidebar, the Today page or the Topics page. */
+/** The "New assignment" dialog. Opened from the sidebar, the Today page or the Assignments page. */
 export function NewTaskModal({
   onClose,
   onCreate,
@@ -35,6 +35,23 @@ export function NewTaskModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const id = useId();
+  // Course names come from the course folders on the Notes page (SE, ISL, ...).
+  const [courses, setCourses] = useState<string[]>(COURSE_SUGGESTIONS);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getFolders()
+      .then((folders) => {
+        if (!cancelled && folders.length > 0) setCourses(folders.map((folder) => folder.name));
+      })
+      .catch(() => {
+        // Keep the default suggestions.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Close with the Escape key.
   useEffect(() => {
@@ -55,7 +72,7 @@ export function NewTaskModal({
 
     const hours = Number(form.hours);
     if (!Number.isFinite(hours) || hours <= 0 || hours > 200) {
-      setError("Study hours must be a number between 0.5 and 200.");
+      setError("Hours must be a number between 0.5 and 200.");
       return;
     }
 
@@ -72,7 +89,7 @@ export function NewTaskModal({
       });
       onClose();
     } catch (err) {
-      setError(errorMessage(err, "Unable to create the topic."));
+      setError(errorMessage(err, "Unable to create the assignment."));
       setSaving(false);
     }
   }
@@ -101,10 +118,10 @@ export function NewTaskModal({
             </span>
             <div className="min-w-0">
               <h2 id={`${id}-title`} className="text-lg font-semibold text-fg">
-                New topic
+                New assignment
               </h2>
               <p className="mt-0.5 text-xs text-muted">
-                Something you need to study. Add its prerequisites on the Study Path page.
+                Something you need to hand in. Link it to other assignments on the Plan page.
               </p>
             </div>
           </div>
@@ -117,7 +134,7 @@ export function NewTaskModal({
         <form onSubmit={(event) => void submit(event)} className="thin-scroll min-h-0 space-y-5 overflow-y-auto px-6 py-5">
           <div>
             <label htmlFor={`${id}-name`} className="mb-1.5 block text-xs font-medium text-fg-soft">
-              Topic
+              Assignment
             </label>
             <input
               id={`${id}-name`}
@@ -151,7 +168,7 @@ export function NewTaskModal({
               ))}
             </div>
             <p className="mt-1.5 text-[11px] leading-5 text-subtle">
-              If two topics have the same deadline, the scheduler&apos;s min-heap puts the higher priority first.
+              If two assignments have the same deadline, the scheduler&apos;s min-heap puts the higher priority first.
             </p>
           </fieldset>
 
@@ -166,11 +183,11 @@ export function NewTaskModal({
               maxLength={100}
               value={form.course}
               onChange={(event) => update("course", event.target.value)}
-              placeholder="e.g. DSA"
+              placeholder="e.g. SE"
               className={inputClass}
             />
             <datalist id={`${id}-courses`}>
-              {COURSE_SUGGESTIONS.map((name) => (
+              {courses.map((name) => (
                 <option key={name} value={name} />
               ))}
             </datalist>
@@ -179,7 +196,7 @@ export function NewTaskModal({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0">
               <label htmlFor={`${id}-hours`} className="mb-1.5 block text-xs font-medium text-fg-soft">
-                Study hours needed
+                Hours of work needed
               </label>
               <input
                 id={`${id}-hours`}
@@ -221,7 +238,7 @@ export function NewTaskModal({
             </button>
             <button type="submit" disabled={saving || !form.title.trim()} className={button.primary}>
               {saving && <Loader2 size={16} className="animate-spin" />}
-              {saving ? "Saving..." : "Add topic"}
+              {saving ? "Saving..." : "Add assignment"}
             </button>
           </div>
         </form>

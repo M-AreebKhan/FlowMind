@@ -199,7 +199,7 @@ export function CourseBadge({ course, size = 32 }: { course: string; size?: numb
   );
 }
 
-/** Study hours as text: 1 -> "1 h", 2.5 -> "2.5 h" */
+/** Hours as text: 1 -> "1 h", 2.5 -> "2.5 h" */
 export function formatHours(hours: number): string {
   return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
 }

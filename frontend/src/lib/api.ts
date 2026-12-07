@@ -4,6 +4,9 @@
 import type {
   ActivityHistory,
   BstSearchResult,
+  Folder,
+  Note,
+  SearchHit,
   Dependency,
   NewTaskInput,
   ScheduleResult,
@@ -121,4 +124,48 @@ export const api = {
   bstSearch: (id: number) => request<BstSearchResult>(`/bst/search/${id}`),
 
   // The AI study coach streams its reply, so it has its own helper: lib/chat-stream.ts
+
+  // ---- Course folders and notes ----
+  getFolders: () => request<Folder[]>("/folders"),
+
+  createFolder: (name: string) =>
+    request<Folder>("/folders", { method: "POST", body: JSON.stringify({ name }) }),
+
+  deleteFolder: (id: number) => request<{ message: string }>(`/folders/${id}`, { method: "DELETE" }),
+
+  getNotes: (folderId: number) => request<Note[]>(`/folders/${folderId}/notes`),
+
+  createTextNote: (folderId: number, title: string, content: string) =>
+    request<Note>(`/folders/${folderId}/notes`, { method: "POST", body: JSON.stringify({ title, content }) }),
+
+  /** Upload a PDF. Sent as a form (multipart), not JSON. */
+  uploadPdf: async (folderId: number, file: File): Promise<Note> => {
+    const form = new FormData();
+    form.append("file", file);
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}/folders/${folderId}/upload`, { method: "POST", body: form });
+    } catch {
+      throw new ApiError("Cannot reach the backend. Make sure FastAPI is running on port 8000.");
+    }
+    if (!response.ok) throw await readError(response);
+    return (await response.json()) as Note;
+  },
+
+  /** AI study notes from some notes in a folder -> a new PDF note (can take up to a minute). */
+  summarize: (folderId: number, noteIds: number[], title: string) =>
+    request<Note>(`/folders/${folderId}/summaries`, {
+      method: "POST",
+      body: JSON.stringify({ note_ids: noteIds, title }),
+    }),
+
+  deleteNote: (id: number) => request<{ message: string }>(`/notes/${id}`, { method: "DELETE" }),
+
+  /** DSA: inverted index (backend/algorithms.py -> InvertedIndex) */
+  searchNotes: (query: string) => request<SearchHit[]>(`/notes/search?q=${encodeURIComponent(query)}`),
 };
+
+/** Address of a note's PDF: open it in a new tab, or download it. */
+export function notePdfUrl(noteId: number, download = false): string {
+  return `${API_URL}/notes/${noteId}/pdf${download ? "?download=true" : ""}`;
+}

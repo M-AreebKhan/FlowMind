@@ -3,7 +3,8 @@ FlowMind - DSA Engine
 =====================
 
 This file holds every Data Structure and Algorithm (DSA) used by FlowMind,
-a smart study planner: topics are vertices, prerequisites are edges.
+a student workspace: assignments are vertices, prerequisites are edges, and
+course notes are searched with an inverted index.
 It has NO web or database code, so you can read and test it on its own:
 
     python algorithms.py        (runs the self-test at the bottom of this file)
@@ -27,6 +28,7 @@ How the app uses this file (main.py imports from here):
     6  smart_schedule       Kahn's algorithm + Min-Heap        POST /smart-schedule
                             (earliest deadline first)
     7  critical_path        Longest path in a DAG (DP)         POST /smart-schedule
+    8  InvertedIndex        Hash map: word -> notes            GET  /notes/search
 
 Big-O cheat sheet (n = tasks, V = vertices = tasks, E = edges = dependencies):
 
@@ -39,9 +41,12 @@ Big-O cheat sheet (n = tasks, V = vertices = tasks, E = edges = dependencies):
     Topological sort .............. O(V + E)
     Smart schedule ................ O(V log V + E)
     Critical path ................. O(V + E)
+    Inverted index build .......... O(W)   W = words in all notes
+    Inverted index search ......... O(k x p)  k = query words, p = notes per word
 """
 
 import heapq
+import re
 from collections import deque
 from typing import Any
 
@@ -697,6 +702,75 @@ def critical_path(
 
 
 # =====================================================================
+# DSA 8: INVERTED INDEX (HASH MAP)  ->  search your notes
+# =====================================================================
+#
+# Searching notes the slow way means reading every note for every search.
+# An INVERTED INDEX does the reading ONCE and remembers, for every word,
+# which notes contain it and how often. It is the data structure behind
+# search engines.
+#
+#     index = {                                   (a Python dict = hash map)
+#         "stack":     {3: 4, 7: 1},              word -> {note id: times it appears}
+#         "recursion": {3: 2},
+#         "scrum":     {5: 6, 7: 2},
+#     }
+#
+# Searching "stack recursion":
+#   1. look up each word in the hash map: O(1) per word on average
+#        stack -> {3, 7}      recursion -> {3}
+#   2. keep the notes that contain EVERY word (set intersection) -> {3}
+#   3. score = how many times the words appear (4 + 2 = 6); best score first
+#
+# Time: building is O(W) for W words in all notes. A search only touches the
+# notes listed under its own words, not every note.
+
+STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is",
+    "it", "of", "on", "or", "that", "the", "this", "to", "was", "with",
+}
+
+
+class InvertedIndex:
+    """word -> {note id: count}. Built from note titles and contents."""
+
+    def __init__(self):
+        self.index: dict[str, dict[int, int]] = {}
+
+    @staticmethod
+    def words(text: str) -> list[str]:
+        """Lowercase words and numbers, without very common words like "the"."""
+        return [w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in STOP_WORDS and len(w) > 1]
+
+    def add(self, note_id: int, text: str):
+        """Add every word of one note. Time: O(words in the note)."""
+        for word in self.words(text):
+            postings = self.index.setdefault(word, {})          # create the word's entry once
+            postings[note_id] = postings.get(note_id, 0) + 1    # count how often it appears
+
+    def search(self, query: str) -> list[tuple[int, int]]:
+        """Notes containing ALL query words, as (note id, score), best first."""
+        query_words = list(dict.fromkeys(self.words(query)))    # unique words, in order
+        if not query_words:
+            return []
+
+        # Start with the notes of the rarest word: the smallest set to intersect.
+        postings = sorted((self.index.get(w, {}) for w in query_words), key=len)
+        matches = set(postings[0])
+        for other in postings[1:]:
+            matches &= set(other)                               # set intersection
+            if not matches:
+                return []
+
+        scored = [(note_id, sum(p[note_id] for p in postings)) for note_id in matches]
+        scored.sort(key=lambda item: (-item[1], item[0]))       # higher score first, then older note
+        return scored
+
+    def __len__(self):
+        return len(self.index)                                  # number of different words
+
+
+# =====================================================================
 # DSA SELF-TEST   (run:  python algorithms.py)
 # =====================================================================
 
@@ -770,7 +844,18 @@ if __name__ == "__main__":
     assert [t["id"] for t in tree.inorder()] == [1, 2, 3, 4]
     assert tree.search(99) is None
 
-    print("\n8. Stack:")
+    print("\n8. Inverted Index (note search):")
+    notes_index = InvertedIndex()
+    notes_index.add(1, "Stacks: push and pop. A stack is LIFO. Recursion uses the call stack.")
+    notes_index.add(2, "Scrum sprint planning and Jira boards")
+    notes_index.add(3, "Queues are FIFO, stacks are LIFO")
+    results = notes_index.search("stack LIFO")
+    print("search 'stack LIFO':", results, "| words indexed:", len(notes_index))
+    assert [note_id for note_id, _ in results] == [1]
+    assert notes_index.search("stacks") == [(1, 1), (3, 1)]
+    assert notes_index.search("the") == []
+
+    print("\n9. Stack:")
     stack = ActionStack()
     stack.push("Added prerequisite 1 -> 2")
     stack.push("Added prerequisite 2 -> 4")

@@ -12,15 +12,17 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  // FlowMind became a study planner: Tasks -> Topics, Workflow -> Study Path.
-  // Old links (including the old Graph Studio and Smart Scheduler pages)
-  // keep working by sending visitors to the new pages.
+  // Pages were renamed over time (Tasks/Topics -> Assignments, Workflow/Study Path -> Plan).
+  // Old links, including the old Graph Studio and Smart Scheduler pages, keep
+  // working by sending visitors to the new pages.
   async redirects() {
     return [
-      { source: "/tasks", destination: "/topics", permanent: false },
-      { source: "/workflow", destination: "/path", permanent: false },
-      { source: "/graph", destination: "/path", permanent: false },
-      { source: "/scheduler", destination: "/path", permanent: false },
+      { source: "/tasks", destination: "/assignments", permanent: false },
+      { source: "/topics", destination: "/assignments", permanent: false },
+      { source: "/workflow", destination: "/plan", permanent: false },
+      { source: "/path", destination: "/plan", permanent: false },
+      { source: "/graph", destination: "/plan", permanent: false },
+      { source: "/scheduler", destination: "/plan", permanent: false },
     ];
   },
 };
