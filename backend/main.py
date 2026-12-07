@@ -1,6 +1,10 @@
 """
-FlowMind - FastAPI backend
-==========================
+FlowMind - FastAPI backend (smart study planner)
+================================================
+
+A "task" in this API is one study topic: a title, a course, a priority,
+the hours it needs and a deadline. Prerequisites between topics
+("study Recursion before Trees") are the edges of a graph.
 
 How one request travels through the backend:
 
@@ -19,25 +23,31 @@ How one request travels through the backend:
               GET  /bst/search/{task_id}       ->  TaskBST.search_with_path()
               GET  /bst/inorder                ->  TaskBST.inorder()
               POST /smart-schedule             ->  smart_schedule()
-                                                   (graph + Kahn's algorithm + min-heap)
+                                                   (graph + Kahn's algorithm + min-heap
+                                                    + critical path)
+        AI study coach (chat/ folder, OpenAI Agents SDK):
+              POST /chat                       ->  chat.service.run_turn() (streamed reply)
         5. The result goes back to the browser as JSON.
 
 Run locally:   uvicorn main:app --reload
 API docs:      http://127.0.0.1:8000/docs
 """
 
+import json
 import logging
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 from threading import Lock
 from typing import Literal
 
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, select, text
+from sqlalchemy import create_engine, inspect, Column, Float, Integer, String, DateTime, select, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
 
 # The DSA engine. Everything algorithm-related lives in algorithms.py.
@@ -48,7 +58,16 @@ from algorithms import (
     TaskBST,
 )
 
+# The AI study coach (OpenAI Agents SDK). Everything chat-related lives in the chat/ folder.
+from chat.coach import build_coach
+from chat.config import get_settings as get_chat_settings
+from chat.service import Event, run_turn
+from chat.setup import configure_openai
+
 logger = logging.getLogger("flowmind")
+
+# Connect to OpenAI once at start-up (does nothing in mock mode, i.e. without an API key).
+configure_openai()
 
 # =========================================
 # DATABASE: SQLite locally, Neon on Vercel
@@ -76,21 +95,40 @@ class Base(DeclarativeBase):
 
 
 class Task(Base):
-    """The `tasks` table. One row = one task."""
+    """
+    The `tasks` table. One row = one study topic.
+
+    FlowMind started as a task manager and is now a study planner, so the
+    table keeps its old name. The topic's course is stored in the old
+    "department" column, so databases created earlier keep working.
+    """
 
     __tablename__ = "tasks"
 
     id = Column(Integer, primary_key=True, index=True)
-    title = Column(String(200), nullable=False)
-    department = Column(String(100), nullable=False)
-    assignee = Column(String(100), default="Unassigned")
+    title = Column(String(200), nullable=False)                     # topic, e.g. "Recursion"
+    course = Column("department", String(100), nullable=False)      # e.g. "DSA"
     priority = Column(String(20), default="Medium")
     status = Column(String(20), default="Pending")
-    due = Column(String(100), default="Not set")
+    hours = Column(Float, default=1, nullable=False, server_default="1")  # study time needed
+    due = Column(String(100), default="Not set")                    # deadline "YYYY-MM-DD"
     created_at = Column(
         DateTime,
         default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
     )
+
+
+def add_missing_columns(db_engine):
+    """
+    Databases created before the study-planner update have no `hours`
+    column. create_all() never changes an existing table, so add it here.
+    Existing rows get 1 hour.
+    """
+    columns = {column["name"] for column in inspect(db_engine).get_columns("tasks")}
+    if "hours" not in columns:
+        with db_engine.begin() as connection:
+            connection.execute(text("ALTER TABLE tasks ADD COLUMN hours FLOAT DEFAULT 1 NOT NULL"))
+        logger.info("Added the missing 'hours' column to the tasks table")
 
 
 engine = None
@@ -128,6 +166,7 @@ def initialize_database() -> bool:
                 pool_pre_ping=True,
             )
             Base.metadata.create_all(bind=new_engine)
+            add_missing_columns(new_engine)
             engine = new_engine
             SessionLocal = sessionmaker(bind=engine)
             _db_error = None
@@ -145,11 +184,13 @@ def initialize_database() -> bool:
 # =========================================
 
 class TaskCreate(BaseModel):
+    """A new study topic."""
+
     title: str = Field(min_length=1, max_length=200)
-    department: str = "Sales"
-    assignee: str = "Unassigned"
+    course: str = Field(default="General", min_length=1, max_length=100)
     priority: Literal["High", "Medium", "Low"] = "Medium"
-    due: str = "Not set"
+    hours: float = Field(default=1, gt=0, le=200)   # study hours needed
+    due: str = "Not set"                            # deadline "YYYY-MM-DD"
 
 
 class TaskResponse(TaskCreate):
@@ -199,10 +240,10 @@ def task_to_dict(task: Task) -> dict:
     return {
         "id": task.id,
         "title": task.title,
-        "department": task.department,
-        "assignee": task.assignee,
+        "course": task.course,
         "priority": task.priority,
         "status": task.status,
+        "hours": task.hours,
         "due": task.due,
     }
 
@@ -382,33 +423,26 @@ def generate_smart_schedule(
     db: Session = Depends(get_db),
 ):
     """
-    Build the execution plan for every task that is not Completed yet.
+    Build the study plan for every topic that is not Completed yet.
 
     Request body: {"dependencies": [{"before": 1, "after": 2}, ...]}
-    (the Workflow page stores these connections in the browser and sends them here)
+    (the Study Path page stores these prerequisites in the browser and sends them here)
 
     Flow:
-      1. Load the active tasks (graph vertices) from the database.
-      2. Read the dependencies (graph edges) from the request body.
+      1. Load the open topics (graph vertices) from the database.
+      2. Read the prerequisites (graph edges) from the request body.
       3. smart_schedule() builds the graph, runs Kahn's algorithm with a
-         min-heap (High priority first) and detects cycles.
+         min-heap (earliest deadline first, then priority), detects cycles
+         and finds the critical path (longest prerequisite chain).
     """
-    # 1. Vertices: tasks that still need to be done.
+    # 1. Vertices: topics that still need to be studied.
     database_tasks = db.execute(
         select(Task).where(Task.status != "Completed")
     ).scalars().all()
 
-    tasks = [
-        {
-            "id": task.id,
-            "title": task.title,
-            "priority": task.priority,
-            "department": task.department,
-        }
-        for task in database_tasks
-    ]
+    tasks = [task_to_dict(task) for task in database_tasks]
 
-    # 2. Edges: the dependency arrows drawn on the Workflow page.
+    # 2. Edges: the prerequisite arrows drawn on the Study Path page.
     dependencies = [
         dependency.model_dump()
         for dependency in request.dependencies
@@ -430,6 +464,83 @@ def generate_smart_schedule(
     except ValueError as error:
         # Other invalid input, e.g. a dependency pointing to a missing task.
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+# =========================================
+# AI STUDY COACH (OpenAI)
+# =========================================
+
+class ChatMessageIn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatIn(BaseModel):
+    """The conversation so far (oldest first, ending with the student's new message) + the prerequisites."""
+
+    messages: list[ChatMessageIn] = Field(min_length=1, max_length=60)
+    dependencies: list[DependencyInput] = Field(default_factory=list)
+
+
+@lru_cache
+def coach():
+    return build_coach()
+
+
+def _sse(events: AsyncIterator[Event]) -> AsyncIterator[str]:
+    """Each event becomes one Server-Sent Event, for example:  event: delta / data: {"text": "Hi"} / blank line."""
+
+    async def stream() -> AsyncIterator[str]:
+        async for name, data in events:
+            yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    return stream()
+
+
+@app.post(
+    "/chat",
+    responses={
+        200: {"content": {"text/event-stream": {}}, "description": "The reply, streamed"},
+        422: {"description": "Empty or too-long message"},
+        503: {"description": "The assistant is in mock mode (OPENAI_MOCK_MODE, or no real OpenAI key)"},
+    },
+)
+async def chat(data: ChatIn, db: Session = Depends(get_db)) -> StreamingResponse:
+    """
+    One message to the study coach; the reply is streamed back as Server-Sent Events
+    (see chat/service.py for the events). Errors before streaming starts are normal JSON.
+    """
+    settings = get_chat_settings()
+    if not settings.chat_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI study coach isn't set up yet. Add OPENAI_API_KEY to backend/.env and restart the backend.",
+        )
+    latest = data.messages[-1]
+    if latest.role != "user":
+        raise HTTPException(status_code=422, detail="The last message must come from the student.")
+    if len(latest.content) > settings.chat_max_message_chars:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Please keep messages under {settings.chat_max_message_chars} characters.",
+        )
+
+    # The coach sees every topic (and, through the DSA engine, the study plan).
+    topics = [task_to_dict(task) for task in db.execute(select(Task).order_by(Task.id)).scalars().all()]
+
+    events = run_turn(
+        coach(),
+        [message.model_dump() for message in data.messages],
+        topics=topics,
+        dependencies=[dependency.model_dump() for dependency in data.dependencies],
+        open_session=lambda: SessionLocal(),
+        record_activity=record_activity,
+    )
+    return StreamingResponse(
+        _sse(events),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # =========================================

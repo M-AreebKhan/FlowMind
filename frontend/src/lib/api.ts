@@ -119,4 +119,6 @@ export const api = {
 
   /** DSA: binary search tree (backend/algorithms.py -> TaskBST) */
   bstSearch: (id: number) => request<BstSearchResult>(`/bst/search/${id}`),
+
+  // The AI study coach streams its reply, so it has its own helper: lib/chat-stream.ts
 };

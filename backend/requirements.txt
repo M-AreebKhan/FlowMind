@@ -3,3 +3,5 @@ uvicorn[standard]
 sqlalchemy
 pydantic
 psycopg[binary]
+openai-agents>=0.21
+pydantic-settings

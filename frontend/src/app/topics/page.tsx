@@ -4,19 +4,20 @@ import { Fragment, useEffect, useId, useMemo, useState, type FormEvent } from "r
 import {
   ArrowRight,
   Hash,
-  ListTodo,
+  BookOpen,
   Loader2,
   Plus,
   RefreshCw,
   Search,
   SearchX,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useTasks } from "@/components/TasksProvider";
 import {
   Alert,
-  Avatar,
   Card,
+  CourseBadge,
   CardHeader,
   DsaTag,
   EmptyState,
@@ -24,22 +25,23 @@ import {
   PageHeader,
   PriorityBadge,
   button,
+  formatHours,
   inputClass,
   statusStyles,
 } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { formatDue, isOverdue, useNow } from "@/lib/time";
-import { STATUSES, type BstSearchResult, type Status, type Task } from "@/lib/types";
+import { STATUSES, STATUS_LABEL, type BstSearchResult, type Status, type Task } from "@/lib/types";
 
 // =====================================================================
-// TASKS: list, filter, change status, delete, and find by ID (BST).
+// TOPICS: list, filter, change status, delete, and find by ID (BST).
 // =====================================================================
 
 type Filter = "All" | Status;
 const FILTERS: Filter[] = ["All", ...STATUSES];
 
-export default function TasksPage() {
-  const { tasks, loading, loadError, busyTaskId, refresh, updateStatus, deleteTask, openNewTask } =
+export default function TopicsPage() {
+  const { tasks, loading, loadError, busyTaskId, refresh, updateStatus, deleteTask, openNewTask, loadSamplePlan } =
     useTasks();
   const now = useNow();
 
@@ -47,6 +49,7 @@ export default function TasksPage() {
   const [query, setQuery] = useState("");
   const [highlightId, setHighlightId] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
 
   const counts = useMemo(() => {
     const result: Record<Filter, number> = { All: tasks.length, Pending: 0, "In Progress": 0, Completed: 0 };
@@ -59,7 +62,7 @@ export default function TasksPage() {
     return tasks.filter(
       (task) =>
         (filter === "All" || task.status === filter) &&
-        (!text || `${task.title} ${task.department} ${task.assignee}`.toLowerCase().includes(text))
+        (!text || `${task.title} ${task.course}`.toLowerCase().includes(text))
     );
   }, [tasks, filter, query]);
 
@@ -88,9 +91,9 @@ export default function TasksPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Manage"
-        title="Tasks"
-        description="Create tasks, move them from Pending to In progress to Completed, and find any task by its ID."
+        eyebrow="Plan"
+        title="Topics"
+        description="Everything you need to study. Mark topics as Studying or Done, and find any topic by its ID."
         actions={
           <>
             <button type="button" onClick={() => void reload()} disabled={refreshing} className={button.secondary}>
@@ -99,7 +102,7 @@ export default function TasksPage() {
             </button>
             <button type="button" onClick={openNewTask} className={button.primary}>
               <Plus size={17} />
-              New task
+              New topic
             </button>
           </>
         }
@@ -129,7 +132,7 @@ export default function TasksPage() {
                     : "text-muted hover:text-fg"
                 }`}
               >
-                {name === "In Progress" ? "In progress" : name}
+                {name === "All" ? "All" : STATUS_LABEL[name]}
                 <span
                   className={`rounded-md px-1.5 text-xs tabular-nums ${
                     filter === name ? "bg-accent/15 text-accent-fg" : "text-subtle"
@@ -146,8 +149,8 @@ export default function TasksPage() {
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search title, department or person"
-              aria-label="Search tasks"
+              placeholder="Search topic or course"
+              aria-label="Search topics"
               className={`${inputClass} h-9 pl-9`}
             />
           </div>
@@ -156,24 +159,39 @@ export default function TasksPage() {
         {loading ? (
           <div className="flex items-center justify-center gap-2 p-14 text-sm text-muted">
             <Loader2 size={17} className="animate-spin" />
-            Loading tasks…
+            Loading topics…
           </div>
         ) : tasks.length === 0 ? (
           <EmptyState
-            icon={ListTodo}
-            title="No tasks yet"
-            description="Tasks are the vertices of your workflow graph. Create one to get started."
+            icon={BookOpen}
+            title="No topics yet"
+            description="Topics are the vertices of your study graph. Add your own, or load the sample DSA plan."
             action={
-              <button type="button" onClick={openNewTask} className={button.primary}>
-                <Plus size={16} />
-                Create your first task
-              </button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={loadingSample}
+                  onClick={async () => {
+                    setLoadingSample(true);
+                    await loadSamplePlan();
+                    setLoadingSample(false);
+                  }}
+                  className={button.primary}
+                >
+                  {loadingSample ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                  Load sample plan
+                </button>
+                <button type="button" onClick={openNewTask} className={button.secondary}>
+                  <Plus size={16} />
+                  Add a topic
+                </button>
+              </div>
             }
           />
         ) : visibleTasks.length === 0 ? (
           <EmptyState
             icon={SearchX}
-            title="No tasks match"
+            title="No topics match"
             description="Try another status filter or search word."
             action={
               <button
@@ -191,22 +209,24 @@ export default function TasksPage() {
         ) : (
           // Wide tables scroll sideways inside the card, never the whole page.
           <div className="thin-scroll overflow-x-auto">
-            <table className="w-full min-w-[680px] table-fixed text-left text-sm">
+            <table className="w-full min-w-[740px] table-fixed text-left text-sm">
               <colgroup>
                 <col className="w-14" />
                 <col />
                 <col className="w-28" />
-                <col className="w-40" />
+                <col className="w-20" />
+                <col className="w-36" />
                 <col className="w-32" />
                 <col className="w-14" />
               </colgroup>
               <thead className="bg-fg/[0.02] text-[11px] uppercase tracking-wider text-subtle">
                 <tr className="border-b border-line">
                   <th className="px-4 py-3 font-medium">ID</th>
-                  <th className="px-4 py-3 font-medium">Task</th>
+                  <th className="px-4 py-3 font-medium">Topic</th>
                   <th className="px-4 py-3 font-medium">Priority</th>
+                  <th className="px-4 py-3 font-medium">Hours</th>
                   <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Due</th>
+                  <th className="px-4 py-3 font-medium">Deadline</th>
                   <th className="px-4 py-3">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -269,7 +289,7 @@ function TaskRow({
 
       <td className="px-4 py-3.5">
         <div className="flex min-w-0 items-center gap-3">
-          <Avatar name={task.assignee} size={32} />
+          <CourseBadge course={task.course} />
           <div className="min-w-0">
             <p
               title={task.title}
@@ -279,8 +299,8 @@ function TaskRow({
             >
               {task.title}
             </p>
-            <p className="mt-0.5 truncate text-xs text-subtle" title={`${task.department} · ${task.assignee}`}>
-              {task.department} · {task.assignee}
+            <p className="mt-0.5 truncate text-xs text-subtle" title={task.course}>
+              {task.course}
             </p>
           </div>
         </div>
@@ -289,6 +309,8 @@ function TaskRow({
       <td className="px-4 py-3.5">
         <PriorityBadge priority={task.priority} />
       </td>
+
+      <td className="px-4 py-3.5 text-xs font-medium tabular-nums text-fg-soft">{formatHours(task.hours)}</td>
 
       <td className="px-4 py-3.5">
         <div className="flex items-center gap-2">
@@ -301,7 +323,7 @@ function TaskRow({
           >
             {STATUSES.map((status) => (
               <option key={status} value={status}>
-                {status}
+                {STATUS_LABEL[status]}
               </option>
             ))}
           </select>
@@ -326,7 +348,7 @@ function TaskRow({
           onClick={onDelete}
           disabled={busy}
           aria-label={`Delete ${task.title}`}
-          title="Delete task"
+          title="Delete topic"
           className={button.iconDanger}
         >
           <Trash2 size={16} />
@@ -353,7 +375,7 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
     const id = Number(value);
     if (!Number.isInteger(id) || id < 1) {
       setResult(null);
-      setError("Type a task ID: a whole number such as 3.");
+      setError("Type a topic ID: a whole number such as 3.");
       return;
     }
 
@@ -376,15 +398,15 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
     <Card>
       <CardHeader
         icon={Hash}
-        title="Find a task by ID"
-        description="The backend puts all task IDs in a balanced Binary Search Tree, then walks down from the root: smaller IDs go left, bigger IDs go right."
+        title="Find a topic by ID"
+        description="The backend puts all topic IDs in a balanced Binary Search Tree, then walks down from the root: smaller IDs go left, bigger IDs go right."
         aside={<DsaTag>Binary search tree · O(log n)</DsaTag>}
       />
 
       <div className="p-5">
         <form onSubmit={(event) => void search(event)} className="flex flex-wrap gap-2">
           <label htmlFor={inputId} className="sr-only">
-            Task ID
+            Topic ID
           </label>
           <div className="relative w-full min-w-0 sm:w-52">
             <Hash size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-subtle" />
@@ -396,7 +418,7 @@ function FindById({ taskCount, onFound }: { taskCount: number; onFound: (task: T
               step={1}
               value={value}
               onChange={(event) => setValue(event.target.value)}
-              placeholder="Task ID, e.g. 3"
+              placeholder="Topic ID, e.g. 3"
               className={`${inputClass} pl-9`}
             />
           </div>

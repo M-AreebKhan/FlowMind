@@ -12,12 +12,15 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  // "Graph Studio" and "Smart Scheduler" were merged into one Workflow page.
-  // Old links keep working by sending visitors there.
+  // FlowMind became a study planner: Tasks -> Topics, Workflow -> Study Path.
+  // Old links (including the old Graph Studio and Smart Scheduler pages)
+  // keep working by sending visitors to the new pages.
   async redirects() {
     return [
-      { source: "/graph", destination: "/workflow", permanent: false },
-      { source: "/scheduler", destination: "/workflow", permanent: false },
+      { source: "/tasks", destination: "/topics", permanent: false },
+      { source: "/workflow", destination: "/path", permanent: false },
+      { source: "/graph", destination: "/path", permanent: false },
+      { source: "/scheduler", destination: "/path", permanent: false },
     ];
   },
 };

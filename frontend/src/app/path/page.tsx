@@ -7,6 +7,7 @@ import {
   Eraser,
   GitBranch,
   ListOrdered,
+  Timer,
   Loader2,
   Plus,
   Sparkles,
@@ -23,7 +24,9 @@ import {
   EmptyState,
   PageHeader,
   PriorityBadge,
+  CourseBadge,
   button,
+  formatHours,
   inputClass,
 } from "@/components/ui";
 import { ApiError, api, errorMessage } from "@/lib/api";
@@ -32,7 +35,7 @@ import { CustomStack } from "@/lib/stack";
 import type { Dependency, ScheduleResult, Task } from "@/lib/types";
 
 // =====================================================================
-// WORKFLOW: 1. connect tasks  ->  2. generate the plan  ->  3. follow it
+// STUDY PATH: 1. link prerequisites  ->  2. generate the plan  ->  3. follow it
 // (this page replaces the old "Graph Studio" and "Smart Scheduler" pages)
 // =====================================================================
 
@@ -40,15 +43,19 @@ import type { Dependency, ScheduleResult, Task } from "@/lib/types";
 const ALGORITHM_STEPS = [
   {
     title: "Build a directed graph",
-    text: "Tasks become vertices and your arrows become edges, stored as an adjacency list.",
+    text: "Topics become vertices and prerequisites become edges, stored as an adjacency list.",
   },
   {
     title: "Topological sort (Kahn's algorithm)",
-    text: "A task becomes ready only when all of its prerequisites are done. Tasks that wait for each other in a loop are detected as a cycle.",
+    text: "A topic becomes ready only when all of its prerequisites are done. Topics that wait for each other in a loop are detected as a cycle.",
   },
   {
-    title: "Min-heap by priority",
-    text: "When several tasks are ready at the same time, the highest priority one goes first.",
+    title: "Min-heap: earliest deadline first",
+    text: "When several topics are ready at the same time, the one due soonest goes first (then the higher priority).",
+  },
+  {
+    title: "Critical path (dynamic programming)",
+    text: "The chain of prerequisites with the most study hours. Falling behind on it delays everything after it.",
   },
 ];
 
@@ -57,7 +64,7 @@ type Outcome =
   | { kind: "plan"; result: ScheduleResult; inputKey: string }
   | { kind: "error"; message: string; blockedIds: number[]; inputKey: string };
 
-export default function WorkflowPage() {
+export default function StudyPathPage() {
   const { tasks, loading, loadError, openNewTask, notify } = useTasks();
   const savedDependencies = useDependencies();
 
@@ -66,28 +73,28 @@ export default function WorkflowPage() {
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [undoCount, setUndoCount] = useState(0);
 
-  // DSA: Stack. Holds earlier versions of the connections, for Undo.
+  // DSA: Stack. Holds earlier versions of the prerequisites, for Undo.
   const undoStack = useRef(new CustomStack<Dependency[]>());
 
-  // Graph VERTICES: tasks that still have to be done (completed ones are left out).
+  // Graph VERTICES: topics that still have to be studied (finished ones are left out).
   const activeTasks = useMemo(
     () => tasks.filter((task) => task.status !== "Completed").sort((a, b) => a.id - b.id),
     [tasks]
   );
   const activeIds = useMemo(() => new Set(activeTasks.map((task) => task.id)), [activeTasks]);
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
-  const titleOf = (id: number) => taskById.get(id)?.title ?? `Task #${id}`;
+  const titleOf = (id: number) => taskById.get(id)?.title ?? `Topic #${id}`;
 
-  // Graph EDGES: saved connections whose two tasks are both still open.
+  // Graph EDGES: saved prerequisites whose two topics are both still open.
   const dependencies = useMemo(
     () => savedDependencies.filter((dep) => activeIds.has(dep.before) && activeIds.has(dep.after)),
     [savedDependencies, activeIds]
   );
 
-  // A plan only belongs to the exact tasks + connections it was made from.
+  // A plan only belongs to the exact topics + prerequisites it was made from.
   // When either changes, the old result is hidden automatically.
   const inputKey = useMemo(
-    () => JSON.stringify([activeTasks.map((task) => [task.id, task.priority]), dependencies]),
+    () => JSON.stringify([activeTasks.map((task) => [task.id, task.priority, task.hours, task.due]), dependencies]),
     [activeTasks, dependencies]
   );
   const current = outcome !== null && outcome.inputKey === inputKey ? outcome : null;
@@ -100,14 +107,20 @@ export default function WorkflowPage() {
     [plan]
   );
   const blockedIds = useMemo(() => new Set<number>(failure ? failure.blockedIds : []), [failure]);
+  // Critical path: the topics on it, and its arrows as "before->after" keys.
+  const criticalIds = useMemo(() => new Set<number>(plan ? plan.critical_path : []), [plan]);
+  const criticalEdges = useMemo(() => {
+    const path = plan ? plan.critical_path : [];
+    return new Set(path.slice(1).map((id, index) => `${path[index]}->${id}`));
+  }, [plan]);
 
   // Re-create the graph (fresh layout) when tasks appear/disappear or on "Auto-arrange".
   const graphKey = `${layoutVersion}:${activeTasks.map((task) => task.id).join(",")}`;
 
   // ---------------------------------------------------------------
-  // Changing connections. Every change goes through here:
-  //   1. PUSH the current connections onto the undo stack
-  //   2. save the new connections
+  // Changing prerequisites. Every change goes through here:
+  //   1. PUSH the current prerequisites onto the undo stack
+  //   2. save the new prerequisites
   // ---------------------------------------------------------------
   function changeConnections(next: Dependency[], message?: string) {
     undoStack.current.push(savedDependencies);
@@ -119,15 +132,15 @@ export default function WorkflowPage() {
   /** Add the arrow before -> after. Returns false if it is not allowed. */
   function connect(before: number, after: number): boolean {
     if (before === after) {
-      notify("A task cannot depend on itself.", "error");
+      notify("A topic cannot be its own prerequisite.", "error");
       return false;
     }
     if (!activeIds.has(before) || !activeIds.has(after)) {
-      notify("Both tasks must still be open (not completed).", "error");
+      notify("Both topics must still be open (not done).", "error");
       return false;
     }
     if (savedDependencies.some((dep) => dep.before === before && dep.after === after)) {
-      notify("These two tasks are already connected.", "error");
+      notify("This prerequisite already exists.", "error");
       return false;
     }
     changeConnections([...savedDependencies, { before, after }]);
@@ -137,13 +150,13 @@ export default function WorkflowPage() {
   function removeConnection(target: Dependency) {
     changeConnections(
       savedDependencies.filter((dep) => !(dep.before === target.before && dep.after === target.after)),
-      "Connection removed. Press Undo to bring it back."
+      "Prerequisite removed. Press Undo to bring it back."
     );
   }
 
   function clearConnections() {
     if (dependencies.length === 0) return;
-    changeConnections([], "All connections cleared. Press Undo to bring them back.");
+    changeConnections([], "All prerequisites cleared. Press Undo to bring them back.");
   }
 
   // Undo = POP the most recent state from the stack (Last In, First Out).
@@ -152,7 +165,7 @@ export default function WorkflowPage() {
     setUndoCount(undoStack.current.size());
     if (previous === null) return;
     saveDependencies(previous);
-    notify("Undone: the previous connections are back.");
+    notify("Undone: the previous prerequisites are back.");
   }
 
   // ---------------------------------------------------------------
@@ -180,8 +193,8 @@ export default function WorkflowPage() {
     <>
       <PageHeader
         eyebrow="Plan"
-        title="Workflow"
-        description="Connect tasks in the order they must happen, then let FlowMind work out the best order to do them in."
+        title="Study Path"
+        description="Link topics to their prerequisites, then let FlowMind work out the best order to study them in."
       />
 
       {loadError && (
@@ -190,16 +203,16 @@ export default function WorkflowPage() {
         </Alert>
       )}
 
-      {/* ---------------- STEP 1: connect tasks ---------------- */}
+      {/* ---------------- STEP 1: link prerequisites ---------------- */}
       <Card>
         <CardHeader
           step={1}
-          title="Connect your tasks"
+          title="Link prerequisites"
           description={
             <>
-              Drag from the dot on the <b className="font-semibold text-fg">right</b> of a task to the dot on
-              the <b className="font-semibold text-fg">left</b> of another. An arrow A → B means “finish A
-              before starting B”.
+              Drag from the dot on the <b className="font-semibold text-fg">right</b> of a topic to the dot on
+              the <b className="font-semibold text-fg">left</b> of another. An arrow A → B means “study A
+              before B”.
             </>
           }
           aside={<DsaTag>Directed graph</DsaTag>}
@@ -210,18 +223,18 @@ export default function WorkflowPage() {
             {loading ? (
               <div className="flex h-full items-center justify-center gap-2 text-sm text-muted">
                 <Loader2 size={17} className="animate-spin" />
-                Loading tasks…
+                Loading topics…
               </div>
             ) : activeTasks.length === 0 ? (
               <div className="flex h-full items-center justify-center">
                 <EmptyState
                   icon={GitBranch}
-                  title="No open tasks to connect"
-                  description="Add a few tasks first. Completed tasks are left out of the plan."
+                  title="No open topics yet"
+                  description="Add a few topics first (or load the sample plan on the Today page). Finished topics are left out of the plan."
                   action={
                     <button type="button" onClick={openNewTask} className={button.primary}>
                       <Plus size={16} />
-                      New task
+                      New topic
                     </button>
                   }
                 />
@@ -233,6 +246,8 @@ export default function WorkflowPage() {
                 dependencies={dependencies}
                 orderById={orderById}
                 blockedIds={blockedIds}
+                criticalIds={criticalIds}
+                criticalEdges={criticalEdges}
                 onConnect={connect}
                 onAutoArrange={() => setLayoutVersion((version) => version + 1)}
               />
@@ -272,7 +287,7 @@ export default function WorkflowPage() {
               {ALGORITHM_STEPS.map((step, index) => (
                 <li key={step.title} className="flex gap-3">
                   <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/12 text-[11px] font-semibold text-accent-fg ring-1 ring-accent/25">
-                    {"abc"[index]}
+                    {"abcd"[index]}
                   </span>
                   <div>
                     <p className="text-sm font-medium text-fg">{step.title}</p>
@@ -300,7 +315,7 @@ export default function WorkflowPage() {
               >
                 {failure.blockedIds.length > 0 ? (
                   <>
-                    These tasks are in a loop (or wait for one), so they can never start:{" "}
+                    These topics are in a loop (or wait for one), so they can never be studied:{" "}
                     <b className="font-semibold">{failure.blockedIds.map(titleOf).join(", ")}</b>. They are marked red
                     on the graph. Remove one arrow of the loop, or press Undo.
                   </>
@@ -314,16 +329,16 @@ export default function WorkflowPage() {
 
         {/* ---------------- STEP 3: follow the order ---------------- */}
         <Card>
-          <CardHeader step={3} title="Follow the order" description="Work through the tasks from top to bottom." />
+          <CardHeader step={3} title="Your study plan" description="Study from top to bottom. Hours add up as you go." />
           {plan ? (
-            <PlanResult plan={plan} />
+            <PlanResult plan={plan} titleOf={titleOf} />
           ) : (
             <EmptyState
               icon={ListOrdered}
               title={isOutdated ? "Something changed" : "No plan yet"}
               description={
                 isOutdated
-                  ? "Your tasks or connections changed since the last plan. Press “Generate plan” again."
+                  ? "Your topics or prerequisites changed since the last plan. Press “Generate plan” again."
                   : "Press “Generate plan” and the recommended order appears here, also as step numbers on the graph."
               }
             />
@@ -335,8 +350,8 @@ export default function WorkflowPage() {
 }
 
 // ---------------------------------------------------------------------
-// Under the graph: the list of connections with Undo/Clear (left) and a
-// form to add a connection without dragging (right).
+// Under the graph: the list of prerequisites with Undo/Clear (left) and a
+// form to add one without dragging (right).
 // ---------------------------------------------------------------------
 
 const selectClass = inputClass;
@@ -377,7 +392,7 @@ function ConnectionsPanel({
       <div className="min-w-0 border-b border-line lg:border-b-0 lg:border-r">
         <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
           <p className="text-sm font-semibold text-fg">
-            Connections <span className="ml-1 font-normal tabular-nums text-subtle">{dependencies.length}</span>
+            Prerequisites <span className="ml-1 font-normal tabular-nums text-subtle">{dependencies.length}</span>
           </p>
           <div className="flex items-center">
             <button
@@ -394,7 +409,7 @@ function ConnectionsPanel({
               type="button"
               onClick={onClear}
               disabled={dependencies.length === 0}
-              title="Remove all connections"
+              title="Remove all prerequisites"
               className={`${button.ghost} h-8 px-2.5`}
             >
               <Eraser size={15} />
@@ -411,8 +426,8 @@ function ConnectionsPanel({
         <div className="max-h-64 overflow-y-auto p-3">
           {dependencies.length === 0 ? (
             <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-xs leading-5 text-subtle">
-              No connections yet. Drag between two tasks on the graph, or use the form. Tasks without
-              connections can still be planned.
+              No prerequisites yet. Drag between two topics on the graph, or use the form. Topics without
+              prerequisites can still be planned.
             </p>
           ) : (
             <ul className="grid gap-1.5 xl:grid-cols-2">
@@ -431,7 +446,7 @@ function ConnectionsPanel({
                   <button
                     type="button"
                     onClick={() => onRemove(dep)}
-                    aria-label={`Remove connection ${titleOf(dep.before)} to ${titleOf(dep.after)}`}
+                    aria-label={`Remove prerequisite ${titleOf(dep.before)} before ${titleOf(dep.after)}`}
                     className={button.iconDanger}
                   >
                     <X size={14} />
@@ -444,9 +459,9 @@ function ConnectionsPanel({
       </div>
 
       <form onSubmit={submit} className="space-y-2 p-4">
-        <p className="text-xs font-medium text-fg-soft">Add a connection without dragging</p>
-        <select value={first} onChange={(event) => setFirst(event.target.value)} aria-label="Task to finish first" className={selectClass}>
-          <option value="">First finish…</option>
+        <p className="text-xs font-medium text-fg-soft">Add a prerequisite without dragging</p>
+        <select value={first} onChange={(event) => setFirst(event.target.value)} aria-label="Topic to study first" className={selectClass}>
+          <option value="">First study…</option>
           {tasks.map((task) => (
             <option key={task.id} value={task.id}>
               #{task.id} {task.title}
@@ -456,8 +471,8 @@ function ConnectionsPanel({
         <div className="flex justify-center text-subtle">
           <ArrowDown size={14} />
         </div>
-        <select value={then} onChange={(event) => setThen(event.target.value)} aria-label="Task to start after it" className={selectClass}>
-          <option value="">…then start</option>
+        <select value={then} onChange={(event) => setThen(event.target.value)} aria-label="Topic to study after it" className={selectClass}>
+          <option value="">…then study</option>
           {tasks.map((task) => (
             <option key={task.id} value={task.id} disabled={String(task.id) === first}>
               #{task.id} {task.title}
@@ -466,7 +481,7 @@ function ConnectionsPanel({
         </select>
         <button type="submit" disabled={!first || !then || first === then} className={`${button.secondary} w-full`}>
           <Plus size={15} />
-          Add connection
+          Add prerequisite
         </button>
       </form>
     </div>
@@ -477,19 +492,29 @@ function ConnectionsPanel({
 // Step 3: the execution order returned by the backend
 // ---------------------------------------------------------------------
 
-function PlanResult({ plan }: { plan: ScheduleResult }) {
+function PlanResult({ plan, titleOf }: { plan: ScheduleResult; titleOf: (id: number) => string }) {
   return (
     <div className="p-5">
       <ol className="space-y-2">
         {plan.schedule.map((item) => (
-          <li key={item.id} className="flex items-center gap-3 rounded-xl border border-line bg-raised/60 px-3 py-2.5 transition hover:border-line-strong">
+          <li
+            key={item.id}
+            className={`flex items-center gap-3 rounded-xl border bg-raised/60 px-3 py-2.5 transition hover:border-line-strong ${
+              item.on_critical_path ? "border-warning/40" : "border-line"
+            }`}
+          >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-linear-to-br from-accent to-accent-2 text-sm font-semibold tabular-nums text-on-accent shadow-md shadow-accent/25">
               {item.order}
             </span>
+            <CourseBadge course={item.course} />
             <div className="min-w-0 flex-1">
               <p className="wrap-anywhere text-sm font-medium leading-snug text-fg">{item.title}</p>
-              <p className="text-xs text-subtle">
-                #{item.id} · {item.department}
+              <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-subtle">
+                <span>{formatHours(item.hours)}</span>
+                <span>
+                  hour {item.start_hour}–{item.finish_hour}
+                </span>
+                {item.on_critical_path && <span className="font-medium text-warning-fg">critical</span>}
               </p>
             </div>
             <PriorityBadge priority={item.priority} />
@@ -497,18 +522,39 @@ function PlanResult({ plan }: { plan: ScheduleResult }) {
         ))}
       </ol>
 
-      <dl className="mt-5 grid grid-cols-3 gap-3 rounded-xl border border-line bg-raised/40 p-4 text-xs">
-        <div className="col-span-3">
+      {/* The critical path, written out as a chain */}
+      {plan.critical_path.length > 1 && (
+        <div className="mt-5 rounded-xl border border-warning/30 bg-warning/[0.07] p-4">
+          <p className="flex items-center gap-2 text-sm font-semibold text-warning-fg">
+            <Timer size={15} />
+            Critical path · {formatHours(plan.critical_hours)}
+          </p>
+          <p className="wrap-anywhere mt-1.5 text-xs leading-5 text-fg-soft">
+            {plan.critical_path.map(titleOf).join("  →  ")}
+          </p>
+          <p className="mt-1.5 text-[11px] leading-5 text-subtle">
+            The longest chain of prerequisites. These topics can&apos;t be skipped or reordered, so start them early.
+          </p>
+        </div>
+      )}
+
+      {/* 2 x 2: the plan card is narrow, four columns would squeeze the labels together */}
+      <dl className="mt-5 grid grid-cols-2 gap-3 rounded-xl border border-line bg-raised/40 p-4 text-xs">
+        <div className="col-span-2">
           <dt className="text-subtle">Algorithm</dt>
           <dd className="mt-1 font-medium text-fg">{plan.algorithm}</dd>
         </div>
         <div>
-          <dt className="text-subtle">Vertices (tasks)</dt>
+          <dt className="text-subtle">Topics (vertices)</dt>
           <dd className="mt-1 font-medium tabular-nums text-fg">{plan.total_tasks}</dd>
         </div>
         <div>
-          <dt className="text-subtle">Edges (arrows)</dt>
+          <dt className="text-subtle">Prerequisites (edges)</dt>
           <dd className="mt-1 font-medium tabular-nums text-fg">{plan.total_dependencies}</dd>
+        </div>
+        <div>
+          <dt className="text-subtle">Total study time</dt>
+          <dd className="mt-1 font-medium tabular-nums text-fg">{formatHours(plan.total_hours)}</dd>
         </div>
         <div>
           <dt className="text-subtle">Time complexity</dt>

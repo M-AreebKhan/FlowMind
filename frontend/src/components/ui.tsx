@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
-import type { Priority, Status } from "@/lib/types";
+import { STATUS_LABEL, type Priority, type Status } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
 // Buttons (class names, so they work on <button> and on <Link>)
@@ -161,40 +161,47 @@ export function StatusBadge({ status }: { status: Status }) {
     <span
       className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${statusStyles[status]}`}
     >
-      {status}
+      {STATUS_LABEL[status]}
     </span>
   );
 }
 
-/** Round badge with a person's initials. The colour comes from the name, so it is always the same. */
-export function Avatar({ name, size = 28 }: { name: string; size?: number }) {
-  const clean = name.trim() || "?";
-  const initials =
-    clean === "Unassigned"
-      ? "–"
-      : clean
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((part) => part[0]?.toUpperCase() ?? "")
-          .join("");
+/** Short name for a course: "Software Engineering" -> "SE", "Calculus" -> "CAL", "DSA" -> "DSA". */
+export function courseShortName(course: string): string {
+  const words = course.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+  return words
+    .slice(0, 3)
+    .map((word) => word[0].toUpperCase())
+    .join("");
+}
 
+/** Square badge with the course's short name. The colour comes from the name, so a course always has the same colour. */
+export function CourseBadge({ course, size = 32 }: { course: string; size?: number }) {
   let hash = 0;
-  for (const char of clean) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+  for (const char of course.trim().toLowerCase()) hash = (hash * 31 + char.charCodeAt(0)) % 360;
 
   return (
     <span
+      title={course}
       aria-hidden="true"
-      className="flex shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
+      className="flex shrink-0 items-center justify-center rounded-lg font-mono text-[10px] font-bold tracking-tight"
       style={{
         width: size,
         height: size,
-        backgroundColor: `hsl(${hash} 70% 50% / 0.18)`,
+        backgroundColor: `hsl(${hash} 70% 50% / 0.16)`,
         color: `hsl(${hash} 75% var(--avatar-l))`,
       }}
     >
-      {initials}
+      {courseShortName(course)}
     </span>
   );
+}
+
+/** Study hours as text: 1 -> "1 h", 2.5 -> "2.5 h" */
+export function formatHours(hours: number): string {
+  return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
 }
 
 /** Thin horizontal bar, e.g. the share of tasks that are completed. */

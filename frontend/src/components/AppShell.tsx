@@ -3,7 +3,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, ListTodo, Network, Plus, RefreshCw, Workflow } from "lucide-react";
+import { BookOpen, GraduationCap, Plus, RefreshCw, Route, Sun } from "lucide-react";
+import { ChatAssistant } from "./ChatAssistant";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { useTasks } from "./TasksProvider";
 import { button } from "./ui";
@@ -11,12 +12,12 @@ import { button } from "./ui";
 /**
  * The frame around every page: the sidebar on desktop, a top bar on phones.
  * FlowMind has three pages, and the order is the order you use them in:
- *   Dashboard (overview) -> Tasks (create & track) -> Workflow (connect & plan)
+ *   Today (what to study now) -> Topics (add & track) -> Study Path (prerequisites & plan)
  */
 const NAV_ITEMS = [
-  { href: "/", label: "Dashboard", hint: "Overview", icon: LayoutDashboard },
-  { href: "/tasks", label: "Tasks", hint: "Create and track", icon: ListTodo },
-  { href: "/workflow", label: "Workflow", hint: "Connect and plan", icon: Workflow },
+  { href: "/", label: "Today", hint: "What to study now", icon: Sun },
+  { href: "/topics", label: "Topics", hint: "Add and track", icon: BookOpen },
+  { href: "/path", label: "Study Path", hint: "Prerequisites and plan", icon: Route },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -37,7 +38,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="px-4">
           <button type="button" onClick={openNewTask} className={`${button.primary} w-full`}>
             <Plus size={17} />
-            New task
+            New topic
           </button>
         </div>
 
@@ -74,10 +75,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                       <span className="block truncate text-sm font-medium">{item.label}</span>
                       <span className="block truncate text-[11px] text-subtle">{item.hint}</span>
                     </span>
-                    {item.href === "/tasks" && !loading && (
+                    {item.href === "/topics" && !loading && (
                       <span
                         className="rounded-md bg-fg/[0.07] px-1.5 py-0.5 text-[11px] tabular-nums text-fg-soft"
-                        title="Open tasks"
+                        title="Topics left to study"
                       >
                         {openCount}
                       </span>
@@ -104,9 +105,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Brand compact />
           <div className="flex min-w-0 items-center gap-2">
             <ThemeSwitcher compact />
-            <button type="button" onClick={openNewTask} className={`${button.primary} h-9 px-3`} aria-label="New task">
+            <button type="button" onClick={openNewTask} className={`${button.primary} h-9 px-3`} aria-label="New topic">
               <Plus size={16} />
-              <span className="hidden min-[400px]:inline">New task</span>
+              <span className="hidden min-[400px]:inline">New topic</span>
             </button>
           </div>
         </div>
@@ -140,8 +141,11 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* ---------- Page content ---------- */}
       <div className="md:pl-64">
-        <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 md:py-10 lg:px-8">{children}</main>
+        <main className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6 md:pb-24 md:pt-10 lg:px-8">{children}</main>
       </div>
+
+      {/* AI study coach: floating button + chat panel, on every page */}
+      <ChatAssistant />
     </div>
   );
 }
@@ -150,11 +154,11 @@ function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/" className={`flex min-w-0 items-center gap-3 ${compact ? "" : "h-20 px-5"}`}>
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-accent to-accent-2 text-on-accent shadow-lg shadow-accent/30">
-        <Network size={19} />
+        <GraduationCap size={19} />
       </span>
       <span className="min-w-0">
         <span className="block truncate text-[15px] font-semibold tracking-tight text-fg">FlowMind</span>
-        {!compact && <span className="block truncate text-[11px] text-subtle">Smart workflow optimizer</span>}
+        {!compact && <span className="block truncate text-[11px] text-subtle">Smart study planner</span>}
       </span>
     </Link>
   );
