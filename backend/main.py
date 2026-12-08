@@ -1,6 +1,11 @@
 """
-FlowMind - FastAPI backend
-==========================
+FlowMind - FastAPI backend (student workspace)
+==============================================
+
+A "task" in this API is one assignment: a title, a course, a priority,
+the hours of work it needs and a deadline. Prerequisites between
+assignments ("finish the design doc before the final report") are the
+edges of a graph. Course folders and notes live in notes/ (see below).
 
 How one request travels through the backend:
 
@@ -19,26 +24,38 @@ How one request travels through the backend:
               GET  /bst/search/{task_id}       ->  TaskBST.search_with_path()
               GET  /bst/inorder                ->  TaskBST.inorder()
               POST /smart-schedule             ->  smart_schedule()
-                                                   (graph + Kahn's algorithm + min-heap)
+                                                   (graph + Kahn's algorithm + min-heap
+                                                    + critical path)
+        AI study coach (chat/ folder, OpenAI Agents SDK):
+              POST /chat                       ->  chat.service.run_turn() (streamed reply)
+        Course folders + notes (notes/ folder):
+              /folders, /notes, upload a PDF, AI summary -> study-notes PDF,
+              GET /notes/search                ->  InvertedIndex (hash map search)
         5. The result goes back to the browser as JSON.
 
 Run locally:   uvicorn main:app --reload
 API docs:      http://127.0.0.1:8000/docs
 """
 
+import json
 import logging
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from threading import Lock
+from functools import lru_cache
 from typing import Literal
 
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, select, text
-from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+# Tables and the database connection live in database.py.
+import database
+from database import Folder, Task, get_db, initialize_database
 
 # The DSA engine. Everything algorithm-related lives in algorithms.py.
 from algorithms import (
@@ -48,108 +65,32 @@ from algorithms import (
     TaskBST,
 )
 
+# The AI study coach (OpenAI Agents SDK). Everything chat-related lives in the chat/ folder.
+from chat.coach import build_coach
+from chat.config import get_settings as get_chat_settings
+from chat.service import Event, run_turn
+from chat.setup import configure_openai
+
+# Course folders and notes (upload, AI summary to PDF, search).
+from notes.routes import router as notes_router
+
 logger = logging.getLogger("flowmind")
 
-# =========================================
-# DATABASE: SQLite locally, Neon on Vercel
-# =========================================
-
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-
-# Keep local development easy, but do not use temporary SQLite on Vercel.
-if not DATABASE_URL and not os.getenv("VERCEL"):
-    DATABASE_URL = "sqlite:///./flowmind.db"
-
-# SQLAlchemy needs the "postgresql+psycopg://" prefix to use the psycopg driver.
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace(
-        "postgres://", "postgresql+psycopg://", 1
-    )
-elif DATABASE_URL.startswith("postgresql://"):
-    DATABASE_URL = DATABASE_URL.replace(
-        "postgresql://", "postgresql+psycopg://", 1
-    )
-
-
-class Base(DeclarativeBase):
-    pass
-
-
-class Task(Base):
-    """The `tasks` table. One row = one task."""
-
-    __tablename__ = "tasks"
-
-    id = Column(Integer, primary_key=True, index=True)
-    title = Column(String(200), nullable=False)
-    department = Column(String(100), nullable=False)
-    assignee = Column(String(100), default="Unassigned")
-    priority = Column(String(20), default="Medium")
-    status = Column(String(20), default="Pending")
-    due = Column(String(100), default="Not set")
-    created_at = Column(
-        DateTime,
-        default=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
-    )
-
-
-engine = None
-SessionLocal = None
-_db_error = None
-_db_lock = Lock()
-
-
-def initialize_database() -> bool:
-    """Initialize once per running instance; report errors without crashing imports."""
-    global engine, SessionLocal, _db_error
-
-    if SessionLocal is not None:
-        return True
-
-    with _db_lock:
-        if SessionLocal is not None:
-            return True
-
-        if not DATABASE_URL:
-            _db_error = "DATABASE_URL is missing"
-            logger.error("DATABASE_URL has not been set for the backend")
-            return False
-
-        new_engine = None
-        try:
-            connect_args = (
-                {"check_same_thread": False}
-                if DATABASE_URL.startswith("sqlite")
-                else {}
-            )
-            new_engine = create_engine(
-                DATABASE_URL,
-                connect_args=connect_args,
-                pool_pre_ping=True,
-            )
-            Base.metadata.create_all(bind=new_engine)
-            engine = new_engine
-            SessionLocal = sessionmaker(bind=engine)
-            _db_error = None
-            return True
-        except Exception as error:
-            _db_error = type(error).__name__
-            logger.exception("FlowMind database initialization failed")
-            if new_engine is not None:
-                new_engine.dispose()
-            return False
-
+# Connect to OpenAI once at start-up (does nothing in mock mode, i.e. without an API key).
+configure_openai()
 
 # =========================================
 # SCHEMAS (shape of the JSON going in and out)
 # =========================================
 
 class TaskCreate(BaseModel):
+    """A new assignment."""
+
     title: str = Field(min_length=1, max_length=200)
-    department: str = "Sales"
-    assignee: str = "Unassigned"
+    course: str = Field(default="General", min_length=1, max_length=100)
     priority: Literal["High", "Medium", "Low"] = "Medium"
-    due: str = "Not set"
+    hours: float = Field(default=1, gt=0, le=200)   # hours of work needed
+    due: str = "Not set"                            # deadline "YYYY-MM-DD"
 
 
 class TaskResponse(TaskCreate):
@@ -199,10 +140,10 @@ def task_to_dict(task: Task) -> dict:
     return {
         "id": task.id,
         "title": task.title,
-        "department": task.department,
-        "assignee": task.assignee,
+        "course": task.course,
         "priority": task.priority,
         "status": task.status,
+        "hours": task.hours,
         "due": task.due,
     }
 
@@ -234,8 +175,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="FlowMind API",
-    description="Smart Workflow & Task Optimization System",
-    version="1.2.0",
+    description="Student workspace: assignments, smart planning, course notes and an AI study coach",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -260,19 +201,7 @@ app.add_middleware(
 )
 
 
-def get_db():
-    """Give each request its own database session and always close it afterwards."""
-    if not initialize_database():
-        raise HTTPException(
-            status_code=503,
-            detail="Database unavailable. Check backend runtime logs.",
-        )
-
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+app.include_router(notes_router)
 
 
 # =========================================
@@ -295,12 +224,12 @@ def health():
             content={
                 "status": "degraded",
                 "database": "unavailable",
-                "error_type": _db_error,
+                "error_type": database.db_error,
             },
         )
 
     try:
-        with engine.connect() as connection:
+        with database.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         return {"status": "healthy", "database": "connected"}
     except Exception as error:
@@ -382,33 +311,26 @@ def generate_smart_schedule(
     db: Session = Depends(get_db),
 ):
     """
-    Build the execution plan for every task that is not Completed yet.
+    Build the plan for every assignment that is not Completed yet.
 
     Request body: {"dependencies": [{"before": 1, "after": 2}, ...]}
-    (the Workflow page stores these connections in the browser and sends them here)
+    (the Plan page stores these prerequisites in the browser and sends them here)
 
     Flow:
-      1. Load the active tasks (graph vertices) from the database.
-      2. Read the dependencies (graph edges) from the request body.
+      1. Load the open assignments (graph vertices) from the database.
+      2. Read the prerequisites (graph edges) from the request body.
       3. smart_schedule() builds the graph, runs Kahn's algorithm with a
-         min-heap (High priority first) and detects cycles.
+         min-heap (earliest deadline first, then priority), detects cycles
+         and finds the critical path (longest prerequisite chain).
     """
-    # 1. Vertices: tasks that still need to be done.
+    # 1. Vertices: assignments that still need to be done.
     database_tasks = db.execute(
         select(Task).where(Task.status != "Completed")
     ).scalars().all()
 
-    tasks = [
-        {
-            "id": task.id,
-            "title": task.title,
-            "priority": task.priority,
-            "department": task.department,
-        }
-        for task in database_tasks
-    ]
+    tasks = [task_to_dict(task) for task in database_tasks]
 
-    # 2. Edges: the dependency arrows drawn on the Workflow page.
+    # 2. Edges: the prerequisite arrows drawn on the Plan page.
     dependencies = [
         dependency.model_dump()
         for dependency in request.dependencies
@@ -430,6 +352,84 @@ def generate_smart_schedule(
     except ValueError as error:
         # Other invalid input, e.g. a dependency pointing to a missing task.
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+# =========================================
+# AI STUDY COACH (OpenAI)
+# =========================================
+
+class ChatMessageIn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatIn(BaseModel):
+    """The conversation so far (oldest first, ending with the student's new message) + the prerequisites."""
+
+    messages: list[ChatMessageIn] = Field(min_length=1, max_length=60)
+    dependencies: list[DependencyInput] = Field(default_factory=list)
+
+
+@lru_cache
+def coach():
+    return build_coach()
+
+
+def _sse(events: AsyncIterator[Event]) -> AsyncIterator[str]:
+    """Each event becomes one Server-Sent Event, for example:  event: delta / data: {"text": "Hi"} / blank line."""
+
+    async def stream() -> AsyncIterator[str]:
+        async for name, data in events:
+            yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    return stream()
+
+
+@app.post(
+    "/chat",
+    responses={
+        200: {"content": {"text/event-stream": {}}, "description": "The reply, streamed"},
+        422: {"description": "Empty or too-long message"},
+        503: {"description": "The assistant is in mock mode (OPENAI_MOCK_MODE, or no real OpenAI key)"},
+    },
+)
+async def chat(data: ChatIn, db: Session = Depends(get_db)) -> StreamingResponse:
+    """
+    One message to the study coach; the reply is streamed back as Server-Sent Events
+    (see chat/service.py for the events). Errors before streaming starts are normal JSON.
+    """
+    settings = get_chat_settings()
+    if not settings.chat_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI study coach isn't set up yet. Add OPENAI_API_KEY to backend/.env and restart the backend.",
+        )
+    latest = data.messages[-1]
+    if latest.role != "user":
+        raise HTTPException(status_code=422, detail="The last message must come from the student.")
+    if len(latest.content) > settings.chat_max_message_chars:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Please keep messages under {settings.chat_max_message_chars} characters.",
+        )
+
+    # The coach sees every assignment (and, through the DSA engine, the plan).
+    topics = [task_to_dict(task) for task in db.execute(select(Task).order_by(Task.id)).scalars().all()]
+
+    events = run_turn(
+        coach(),
+        [message.model_dump() for message in data.messages],
+        topics=topics,
+        dependencies=[dependency.model_dump() for dependency in data.dependencies],
+        open_session=lambda: database.SessionLocal(),
+        record_activity=record_activity,
+        folders=[folder.name for folder in db.execute(select(Folder).order_by(Folder.name)).scalars().all()],
+    )
+    return StreamingResponse(
+        _sse(events),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # =========================================

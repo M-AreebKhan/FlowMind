@@ -12,7 +12,8 @@ import {
 import { CheckCircle2, AlertCircle, X } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { getDependencies, saveDependencies } from "@/lib/dependency-store";
-import type { NewTaskInput, Status, Task } from "@/lib/types";
+import { SAMPLE_PLAN, dateInDays } from "@/lib/sample-plan";
+import { STATUS_LABEL, type NewTaskInput, type Status, type Task } from "@/lib/types";
 import { NewTaskModal } from "./NewTaskModal";
 
 /**
@@ -39,6 +40,7 @@ type TasksContextValue = {
   updateStatus: (task: Task, status: Status) => Promise<void>;
   deleteTask: (task: Task) => Promise<void>;
   openNewTask: () => void;
+  loadSamplePlan: () => Promise<void>; // demo: adds sample assignments with prerequisites
   notify: (text: string, tone?: Toast["tone"]) => void;
 };
 
@@ -51,7 +53,7 @@ async function fetchTasks(): Promise<LoadResult> {
   try {
     return { ok: true, tasks: await api.getTasks() };
   } catch (error) {
-    return { ok: false, error: errorMessage(error, "Unable to load tasks.") };
+    return { ok: false, error: errorMessage(error, "Unable to load assignments.") };
   }
 }
 
@@ -129,7 +131,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
       const created = await api.createTask(input); // errors are shown inside the dialog
       setTasks((current) => [created, ...current]);
       setRevision((value) => value + 1);
-      notify(`Task "${created.title}" created`);
+      notify(`Assignment "${created.title}" added`);
       return created;
     },
     [notify]
@@ -147,9 +149,9 @@ export function TasksProvider({ children }: { children: ReactNode }) {
           current.map((item) => (item.id === updated.id ? updated : item))
         );
         setRevision((value) => value + 1);
-        notify(`"${updated.title}" is now ${status}`);
+        notify(`"${updated.title}" is now ${STATUS_LABEL[status]}`);
       } catch (error) {
-        notify(errorMessage(error, "Unable to update the task."), "error");
+        notify(errorMessage(error, "Unable to update the assignment."), "error");
       } finally {
         setBusyTaskId(null);
       }
@@ -175,9 +177,9 @@ export function TasksProvider({ children }: { children: ReactNode }) {
         );
 
         setRevision((value) => value + 1);
-        notify(`Task "${task.title}" deleted`);
+        notify(`Assignment "${task.title}" deleted`);
       } catch (error) {
-        notify(errorMessage(error, "Unable to delete the task."), "error");
+        notify(errorMessage(error, "Unable to delete the assignment."), "error");
       } finally {
         setBusyTaskId(null);
       }
@@ -186,6 +188,36 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   );
 
   const openNewTask = useCallback(() => setModalOpen(true), []);
+
+  // ---- Demo: load ready-made assignments (lib/sample-plan.ts) ----
+  // Creates the assignments one by one, then saves their prerequisite arrows.
+  const loadSamplePlan = useCallback(async () => {
+    const now = new Date();
+    const createdIds: number[] = [];
+    try {
+      for (const item of SAMPLE_PLAN) {
+        const created = await api.createTask({
+          title: item.title,
+          course: item.course,
+          priority: item.priority,
+          hours: item.hours,
+          due: item.daysLeft === null ? "Not set" : dateInDays(item.daysLeft, now),
+        });
+        createdIds.push(created.id);
+        setTasks((current) => [created, ...current]);
+      }
+
+      const arrows = SAMPLE_PLAN.flatMap((item, index) =>
+        item.after.map((first) => ({ before: createdIds[first], after: createdIds[index] }))
+      );
+      saveDependencies([...getDependencies(), ...arrows]);
+      notify(`Sample assignments loaded: ${createdIds.length} assignments and ${arrows.length} prerequisites`);
+    } catch (error) {
+      notify(errorMessage(error, "Unable to load the sample assignments."), "error");
+    } finally {
+      setRevision((value) => value + 1);
+    }
+  }, [notify]);
   const closeNewTask = useCallback(() => setModalOpen(false), []);
 
   const value = useMemo<TasksContextValue>(
@@ -200,9 +232,10 @@ export function TasksProvider({ children }: { children: ReactNode }) {
       updateStatus,
       deleteTask,
       openNewTask,
+      loadSamplePlan,
       notify,
     }),
-    [tasks, loading, loadError, busyTaskId, revision, refresh, createTask, updateStatus, deleteTask, openNewTask, notify]
+    [tasks, loading, loadError, busyTaskId, revision, refresh, createTask, updateStatus, deleteTask, openNewTask, loadSamplePlan, notify]
   );
 
   return (
@@ -212,7 +245,7 @@ export function TasksProvider({ children }: { children: ReactNode }) {
       {isModalOpen && <NewTaskModal onClose={closeNewTask} onCreate={createTask} />}
 
       {toast && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex justify-center sm:inset-x-auto sm:right-6 sm:bottom-6">
+        <div className="pointer-events-none fixed inset-x-4 bottom-20 z-[60] flex justify-center sm:inset-x-auto sm:right-6 sm:bottom-24">
           <div
             key={toast.id}
             role="status"

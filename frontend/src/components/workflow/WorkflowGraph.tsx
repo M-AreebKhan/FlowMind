@@ -22,26 +22,27 @@ import { LayoutGrid } from "lucide-react";
 import { layoutPositions } from "@/lib/graph-layout";
 import { THEMES, useTheme } from "@/lib/theme";
 import type { Dependency, Task } from "@/lib/types";
-import { PRIORITY_COLOR, PriorityBadge } from "../ui";
+import { PRIORITY_COLOR, PriorityBadge, formatHours } from "../ui";
 
 /**
- * The interactive graph on the Workflow page (drawn with React Flow).
- *   - every open task is a NODE (vertex)
- *   - every connection is an ARROW (directed edge)
+ * The interactive graph on the Plan page (drawn with React Flow).
+ *   - every open assignment is a NODE (vertex)
+ *   - every prerequisite is an ARROW (directed edge)
  * Dragging from a node's right dot to another node's left dot calls onConnect.
  */
 
 type TaskNodeData = {
   task: Task;
   order: number | null; // step number in the generated plan (null = no plan yet)
-  blocked: boolean; // true when the task is stuck in a circular dependency
+  blocked: boolean; // true when the assignment is stuck in a circular dependency
+  critical: boolean; // true when the assignment is on the critical path
 };
 
 type TaskFlowNode = Node<TaskNodeData, "task">;
 
-/** How one task looks on the graph. */
+/** How one assignment looks on the graph. */
 function TaskNode({ data, selected }: NodeProps<TaskFlowNode>) {
-  const { task, order, blocked } = data;
+  const { task, order, blocked, critical } = data;
 
   return (
     <div
@@ -50,18 +51,20 @@ function TaskNode({ data, selected }: NodeProps<TaskFlowNode>) {
           ? "border-danger/70 ring-2 ring-danger/25"
           : selected
             ? "border-accent ring-2 ring-accent/25"
-            : order !== null
+            : critical
+              ? "border-warning/70 ring-2 ring-warning/20"
+              : order !== null
               ? "border-success/50"
               : "border-line-strong"
       }`}
       style={{ borderLeftColor: PRIORITY_COLOR[task.priority], borderLeftWidth: 3 }}
     >
-      {/* Left dot: arrows END here ("this task waits for ...") */}
+      {/* Left dot: arrows END here ("this assignment needs ... first") */}
       <Handle type="target" position={Position.Left} />
 
       <div className="flex items-center justify-between gap-2">
         <span className="truncate font-mono text-[10px] text-subtle">
-          #{task.id} · {task.department}
+          #{task.id} · {task.course}
         </span>
         {blocked ? (
           <span className="shrink-0 rounded-md bg-danger/15 px-1.5 py-0.5 text-[10px] font-semibold text-danger-fg">
@@ -80,12 +83,14 @@ function TaskNode({ data, selected }: NodeProps<TaskFlowNode>) {
 
       <div className="mt-2.5 flex items-center gap-2">
         <PriorityBadge priority={task.priority} />
-        {task.status === "In Progress" && (
+        <span className="text-[10px] font-medium tabular-nums text-fg-soft">{formatHours(task.hours)}</span>
+        {critical && <span className="text-[10px] font-semibold text-warning-fg">Critical</span>}
+        {task.status === "In Progress" && !critical && (
           <span className="text-[10px] font-medium text-accent-fg">In progress</span>
         )}
       </div>
 
-      {/* Right dot: arrows START here ("this task must happen before ...") */}
+      {/* Right dot: arrows START here ("finish this before ...") */}
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -98,6 +103,8 @@ export function WorkflowGraph({
   dependencies,
   orderById,
   blockedIds,
+  criticalIds,
+  criticalEdges,
   onConnect,
   onAutoArrange,
 }: {
@@ -105,6 +112,8 @@ export function WorkflowGraph({
   dependencies: Dependency[];
   orderById: Map<number, number>;
   blockedIds: Set<number>;
+  criticalIds: Set<number>; // assignments on the critical path
+  criticalEdges: Set<string>; // its arrows, as "before->after"
   onConnect: (before: number, after: number) => void;
   onAutoArrange: () => void;
 }) {
@@ -124,7 +133,7 @@ export function WorkflowGraph({
       id: String(task.id),
       type: "task",
       position: positions.get(task.id) ?? { x: 0, y: 0 },
-      data: { task, order: null, blocked: false },
+      data: { task, order: null, blocked: false, critical: false },
     }));
   });
 
@@ -146,28 +155,31 @@ export function WorkflowGraph({
             task: taskById.get(id) ?? node.data.task,
             order: orderById.get(id) ?? null,
             blocked: blockedIds.has(id),
+            critical: criticalIds.has(id),
           },
         };
       }),
-    [nodes, taskById, orderById, blockedIds]
+    [nodes, taskById, orderById, blockedIds, criticalIds]
   );
 
-  // Every connection becomes an arrow. Arrows inside a loop turn red.
+  // Every prerequisite becomes an arrow. Arrows inside a loop turn red;
+  // arrows on the critical path turn orange and thicker.
   const edges = useMemo<Edge[]>(
     () =>
       dependencies.map((dep) => {
         const inLoop = blockedIds.has(dep.before) && blockedIds.has(dep.after);
-        const color = inLoop ? "var(--danger)" : "var(--accent)";
+        const critical = criticalEdges.has(`${dep.before}->${dep.after}`);
+        const color = inLoop ? "var(--danger)" : critical ? "var(--warning)" : "var(--accent)";
         return {
           id: `${dep.before}->${dep.after}`,
           source: String(dep.before),
           target: String(dep.after),
           animated: !inLoop,
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 18, height: 18 },
-          style: { stroke: color, strokeWidth: 2 },
+          style: { stroke: color, strokeWidth: critical ? 3 : 2 },
         };
       }),
-    [dependencies, blockedIds]
+    [dependencies, blockedIds, criticalEdges]
   );
 
   const handleConnect = useCallback(
@@ -199,7 +211,7 @@ export function WorkflowGraph({
         <button
           type="button"
           onClick={onAutoArrange}
-          title="Line the tasks up from left to right in dependency order"
+          title="Line the assignments up from left to right in prerequisite order"
           className="flex items-center gap-1.5 rounded-lg border border-line-strong bg-panel/90 px-2.5 py-1.5 text-xs font-medium text-fg shadow-lg backdrop-blur transition hover:border-accent/50 hover:text-accent-fg"
         >
           <LayoutGrid size={14} />

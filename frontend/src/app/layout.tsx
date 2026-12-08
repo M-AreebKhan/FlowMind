@@ -16,9 +16,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "FlowMind · Smart Workflow Optimizer",
+  title: "FlowMind · Student Workspace",
   description:
-    "Create tasks, connect their dependencies and generate the best execution order with graph algorithms.",
+    "Manage assignments, plan them with graph algorithms, and keep course notes with AI study-note PDFs.",
 };
 
 // Every page is wrapped in:

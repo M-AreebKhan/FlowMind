@@ -12,12 +12,17 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  // "Graph Studio" and "Smart Scheduler" were merged into one Workflow page.
-  // Old links keep working by sending visitors there.
+  // Pages were renamed over time (Tasks/Topics -> Assignments, Workflow/Study Path -> Plan).
+  // Old links, including the old Graph Studio and Smart Scheduler pages, keep
+  // working by sending visitors to the new pages.
   async redirects() {
     return [
-      { source: "/graph", destination: "/workflow", permanent: false },
-      { source: "/scheduler", destination: "/workflow", permanent: false },
+      { source: "/tasks", destination: "/assignments", permanent: false },
+      { source: "/topics", destination: "/assignments", permanent: false },
+      { source: "/workflow", destination: "/plan", permanent: false },
+      { source: "/path", destination: "/plan", permanent: false },
+      { source: "/graph", destination: "/plan", permanent: false },
+      { source: "/scheduler", destination: "/plan", permanent: false },
     ];
   },
 };

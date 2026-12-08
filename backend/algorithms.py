@@ -2,7 +2,9 @@
 FlowMind - DSA Engine
 =====================
 
-This file holds every Data Structure and Algorithm (DSA) used by FlowMind.
+This file holds every Data Structure and Algorithm (DSA) used by FlowMind,
+a student workspace: assignments are vertices, prerequisites are edges, and
+course notes are searched with an inverted index.
 It has NO web or database code, so you can read and test it on its own:
 
     python algorithms.py        (runs the self-test at the bottom of this file)
@@ -24,6 +26,9 @@ How the app uses this file (main.py imports from here):
     4  build_graph          Directed Graph (adjacency list)    used inside 5 and 6
     5  topological_sort     Kahn's algorithm + cycle check     self-test / reference
     6  smart_schedule       Kahn's algorithm + Min-Heap        POST /smart-schedule
+                            (earliest deadline first)
+    7  critical_path        Longest path in a DAG (DP)         POST /smart-schedule
+    8  InvertedIndex        Hash map: word -> notes            GET  /notes/search
 
 Big-O cheat sheet (n = tasks, V = vertices = tasks, E = edges = dependencies):
 
@@ -35,9 +40,13 @@ Big-O cheat sheet (n = tasks, V = vertices = tasks, E = edges = dependencies):
     Build graph ................... O(V + E)
     Topological sort .............. O(V + E)
     Smart schedule ................ O(V log V + E)
+    Critical path ................. O(V + E)
+    Inverted index build .......... O(W)   W = words in all notes
+    Inverted index search ......... O(k x p)  k = query words, p = notes per word
 """
 
 import heapq
+import re
 from collections import deque
 from typing import Any
 
@@ -419,7 +428,7 @@ def build_graph(
 #   neither ever enters the queue. If the result is shorter than the task
 #   list, the graph has a cycle (circular dependency) and NO valid order exists.
 #
-# The API uses the priority-aware version in DSA 6 (smart_schedule).
+# The API uses the deadline-aware version in DSA 6 (smart_schedule).
 # This plain version is kept for reference and is used in the self-test.
 
 
@@ -484,73 +493,92 @@ def topological_sort(
 # DSA 6: SMART SCHEDULE = KAHN'S ALGORITHM + MIN-HEAP (PRIORITY QUEUE)
 # =====================================================================
 #
-# Plain Kahn's algorithm (DSA 5) uses a normal queue, so when several tasks
-# are ready at the same time it takes them in arrival order. FlowMind keeps
-# the ready tasks in a MIN-HEAP instead, so among all tasks that are ALLOWED
-# to start, the MOST IMPORTANT one is always picked first.
+# This builds the study plan. Plain Kahn's algorithm (DSA 5) uses a normal
+# queue, so when several topics are ready at the same time it takes them in
+# arrival order. FlowMind keeps the ready topics in a MIN-HEAP instead, so
+# among all topics you are ALLOWED to study now, the most URGENT one is
+# always picked first.
 #
-# Each heap item is a tuple:  (priority_rank, task_id)
-#   - priority_rank: High = 0, Medium = 1, Low = 2  (smallest is popped first)
-#   - task_id: tie-breaker. Same priority -> the older task (smaller ID) first.
+# Each heap item is a tuple, compared from left to right:
+#     (deadline, priority_rank, topic_id)
+#   1. deadline: earliest deadline first ("EDF", a classic scheduling rule).
+#      Dates are "YYYY-MM-DD" strings, which sort in date order.
+#      Topics without a deadline use "9999-12-31", so they come last.
+#   2. priority_rank: High = 0, Medium = 1, Low = 2 (same deadline -> more important first)
+#   3. topic_id: final tie-breaker, the older topic (smaller ID) first
 #
-# Example: 1 Order (Low), 2 Payment (High), 3 Email (Medium), 4 Dispatch (High)
-#          dependencies: 1 -> 2 and 2 -> 4
+# Example (no deadlines, so only priority decides):
+#   1 Arrays (Low), 2 Linked Lists (High), 3 Git basics (Medium), 4 Stacks (High)
+#   prerequisites: 1 -> 2 and 2 -> 4
 #
-#     ready heap (shown sorted)   pop          becomes ready
-#     [(1, 3), (2, 1)]            3 Email      -
-#     [(2, 1)]                    1 Order      2 Payment
-#     [(0, 2)]                    2 Payment    4 Dispatch
-#     [(0, 4)]                    4 Dispatch   -
+#     ready heap (shown sorted)        pop            becomes ready
+#     [(.., 1, 3), (.., 2, 1)]         3 Git basics   -
+#     [(.., 2, 1)]                     1 Arrays       2 Linked Lists
+#     [(.., 0, 2)]                     2 Linked Lists 4 Stacks
+#     [(.., 0, 4)]                     4 Stacks       -
 #
 #     Result: 3, 1, 2, 4
-#     Email jumps ahead of Order because it has a higher priority, but
-#     Payment and Dispatch (both High) still wait for their prerequisites.
-#     Dependencies always win over priority.
+#     Git basics jumps ahead of Arrays (higher priority), but Linked Lists
+#     and Stacks (both High) still wait for their prerequisites.
+#     Prerequisites always win over deadline and priority.
+#
+# While popping, we also add up the study hours, so every topic gets a
+# start and finish time ("hours 3 - 5 of your plan").
 #
 # Time: O(V log V + E)
-#   - every task is pushed and popped once:  V x O(log V)
-#   - every dependency edge is looked at once: O(E)
+#   - every topic is pushed and popped once:   V x O(log V)
+#   - every prerequisite edge is looked at once: O(E)
+
+NO_DEADLINE = "9999-12-31"
+
+
+def deadline_of(task: dict[str, Any]) -> str:
+    """The topic's deadline as "YYYY-MM-DD", or NO_DEADLINE if it has none."""
+    due = str(task.get("due") or "")
+    is_date = len(due) == 10 and due[4] == "-" and due[7] == "-" and due.replace("-", "").isdigit()
+    return due if is_date else NO_DEADLINE
+
+
+def heap_key(task: dict[str, Any]) -> tuple[str, int, int]:
+    """What the min-heap compares: (deadline, priority rank, id)."""
+    return (
+        deadline_of(task),
+        PRIORITY_RANK.get(task.get("priority", "Medium"), 1),
+        task["id"],
+    )
 
 
 def smart_schedule(
     tasks: list[dict[str, Any]],
     dependencies: list[dict[str, int]]
 ) -> dict[str, Any]:
-    """Build the priority-aware execution plan that the Workflow page shows."""
+    """Build the study plan that the Study Path and Today pages show."""
 
     # Step 0: build the directed graph + in-degree table (DSA 4).
     graph, indegree = build_graph(tasks, dependencies)
 
-    # Quick lookup: task ID -> full task dict.
+    # Quick lookup: topic ID -> full topic dict.
     task_map = {
         task["id"]: task
         for task in tasks
     }
 
-    # Step 1: push every task with no prerequisites into the min-heap.
+    # Step 1: push every topic with no prerequisites into the min-heap.
     ready_heap = []
 
     for task_id, degree in indegree.items():
         if degree == 0:
-            task = task_map[task_id]
-
-            heapq.heappush(
-                ready_heap,
-                (
-                    PRIORITY_RANK.get(
-                        task.get("priority", "Medium"), 1
-                    ),
-                    task_id
-                )
-            )
+            heapq.heappush(ready_heap, heap_key(task_map[task_id]))
 
     scheduled_tasks = []    # detailed rows for the UI
     execution_order = []    # just the IDs, in order
+    elapsed_hours = 0.0     # running total of study hours
 
     while ready_heap:
-        # Step 2: pop the MOST IMPORTANT ready task (smallest rank). O(log V)
-        _, task_id = heapq.heappop(ready_heap)
+        # Step 2: pop the MOST URGENT ready topic. O(log V)
+        _, _, task_id = heapq.heappop(ready_heap)
         task = task_map[task_id]
+        hours = float(task.get("hours") or 1)
 
         execution_order.append(task_id)
 
@@ -559,48 +587,187 @@ def smart_schedule(
             "id": task_id,
             "title": task["title"],
             "priority": task.get("priority", "Medium"),
-            "department": task.get("department", "General"),
+            "course": task.get("course", "General"),
+            "hours": hours,
+            "due": task.get("due", "Not set"),
+            "start_hour": elapsed_hours,
+            "finish_hour": elapsed_hours + hours,
         })
+        elapsed_hours += hours
 
-        # Step 3: "finish" it. Tasks waiting for it lose one prerequisite;
-        # any task that reaches in-degree 0 is ready -> push it into the heap.
+        # Step 3: "finish" it. Topics waiting for it lose one prerequisite;
+        # any topic that reaches in-degree 0 is ready -> push it into the heap.
         for neighbor in graph[task_id]:
             indegree[neighbor] -= 1
 
             if indegree[neighbor] == 0:
-                next_task = task_map[neighbor]
+                heapq.heappush(ready_heap, heap_key(task_map[neighbor]))
 
-                heapq.heappush(
-                    ready_heap,
-                    (
-                        PRIORITY_RANK.get(
-                            next_task.get("priority", "Medium"), 1
-                        ),
-                        neighbor
-                    )
-                )
-
-    # Cycle check (same idea as DSA 5): some tasks never became ready.
+    # Cycle check (same idea as DSA 5): some topics never became ready.
     if len(execution_order) != len(tasks):
         raise CircularDependencyError(
             "Circular dependency detected! "
-            "Please fix the workflow dependencies.",
+            "Please fix the prerequisites.",
             blocked_task_ids=[
                 task_id for task_id, degree in indegree.items() if degree > 0
             ],
         )
 
+    # Step 4: the longest prerequisite chain (DSA 7).
+    critical = critical_path(tasks, dependencies)
+    critical_ids = set(critical["path"])
+    for row in scheduled_tasks:
+        row["on_critical_path"] = row["id"] in critical_ids
+
     return {
-        "algorithm": "Priority-Aware Topological Sort",
+        "algorithm": "Deadline-first Topological Sort (Kahn + Min-Heap)",
         "total_tasks": len(tasks),
         "total_dependencies": len({
             (dep["before"], dep["after"])
             for dep in dependencies
         }),
+        "total_hours": elapsed_hours,
         "execution_order": execution_order,
         "schedule": scheduled_tasks,
+        "critical_path": critical["path"],
+        "critical_hours": critical["hours"],
         "complexity": "O(V log V + E)"
     }
+
+
+# =====================================================================
+# DSA 7: CRITICAL PATH = LONGEST PATH IN A DAG (DYNAMIC PROGRAMMING)
+# =====================================================================
+#
+# Every topic needs some study hours. The CRITICAL PATH is the chain of
+# prerequisites with the most hours in total, for example:
+#
+#     Arrays (3h) -> Recursion (3h) -> Trees (4h) -> Graphs (4h)  = 14 hours
+#
+# Why it matters: these topics cannot be skipped or reordered, so the
+# chain is the minimum time before you can reach its last topic. If you
+# fall behind on a critical topic, everything after it is late too.
+#
+# How we find it (dynamic programming over a topological order):
+#   best[t]   = most hours of any prerequisite chain that ENDS at topic t
+#   parent[t] = the topic just before t on that chain
+#
+#   1. Start with best[t] = hours of t (a chain of just t itself).
+#   2. Visit topics in topological order (prerequisites first, DSA 5).
+#      For each arrow u -> v:  if best[u] + hours[v] > best[v],
+#      then the chain through u is longer: best[v] = best[u] + hours[v]
+#      and parent[v] = u.
+#   3. The topic with the biggest best[] value ends the critical path.
+#      Follow parent[] backwards to read the whole chain.
+#
+# Topological order guarantees best[u] is final before we use it.
+# (Longest path is hard in graphs with cycles, but easy in a DAG.)
+#
+# Time: O(V + E)
+
+
+def critical_path(
+    tasks: list[dict[str, Any]],
+    dependencies: list[dict[str, int]]
+) -> dict[str, Any]:
+    """Return {"path": [ids of the longest chain], "hours": its total hours}."""
+
+    order = topological_sort(tasks, dependencies)        # raises on a cycle
+    graph, _ = build_graph(tasks, dependencies)
+    hours = {task["id"]: float(task.get("hours") or 1) for task in tasks}
+
+    best = {task_id: hours[task_id] for task_id in order}
+    parent = {task_id: None for task_id in order}
+
+    for u in order:                     # prerequisites before the topics that need them
+        for v in graph[u]:
+            if best[u] + hours[v] > best[v]:
+                best[v] = best[u] + hours[v]
+                parent[v] = u
+
+    if not order:
+        return {"path": [], "hours": 0.0}
+
+    # The chain ends at the topic with the most accumulated hours.
+    end = max(order, key=lambda task_id: best[task_id])
+
+    path = []
+    current = end
+    while current is not None:          # walk backwards along parent[]
+        path.append(current)
+        current = parent[current]
+    path.reverse()
+
+    return {"path": path, "hours": best[end]}
+
+
+# =====================================================================
+# DSA 8: INVERTED INDEX (HASH MAP)  ->  search your notes
+# =====================================================================
+#
+# Searching notes the slow way means reading every note for every search.
+# An INVERTED INDEX does the reading ONCE and remembers, for every word,
+# which notes contain it and how often. It is the data structure behind
+# search engines.
+#
+#     index = {                                   (a Python dict = hash map)
+#         "stack":     {3: 4, 7: 1},              word -> {note id: times it appears}
+#         "recursion": {3: 2},
+#         "scrum":     {5: 6, 7: 2},
+#     }
+#
+# Searching "stack recursion":
+#   1. look up each word in the hash map: O(1) per word on average
+#        stack -> {3, 7}      recursion -> {3}
+#   2. keep the notes that contain EVERY word (set intersection) -> {3}
+#   3. score = how many times the words appear (4 + 2 = 6); best score first
+#
+# Time: building is O(W) for W words in all notes. A search only touches the
+# notes listed under its own words, not every note.
+
+STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is",
+    "it", "of", "on", "or", "that", "the", "this", "to", "was", "with",
+}
+
+
+class InvertedIndex:
+    """word -> {note id: count}. Built from note titles and contents."""
+
+    def __init__(self):
+        self.index: dict[str, dict[int, int]] = {}
+
+    @staticmethod
+    def words(text: str) -> list[str]:
+        """Lowercase words and numbers, without very common words like "the"."""
+        return [w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in STOP_WORDS and len(w) > 1]
+
+    def add(self, note_id: int, text: str):
+        """Add every word of one note. Time: O(words in the note)."""
+        for word in self.words(text):
+            postings = self.index.setdefault(word, {})          # create the word's entry once
+            postings[note_id] = postings.get(note_id, 0) + 1    # count how often it appears
+
+    def search(self, query: str) -> list[tuple[int, int]]:
+        """Notes containing ALL query words, as (note id, score), best first."""
+        query_words = list(dict.fromkeys(self.words(query)))    # unique words, in order
+        if not query_words:
+            return []
+
+        # Start with the notes of the rarest word: the smallest set to intersect.
+        postings = sorted((self.index.get(w, {}) for w in query_words), key=len)
+        matches = set(postings[0])
+        for other in postings[1:]:
+            matches &= set(other)                               # set intersection
+            if not matches:
+                return []
+
+        scored = [(note_id, sum(p[note_id] for p in postings)) for note_id in matches]
+        scored.sort(key=lambda item: (-item[1], item[0]))       # higher score first, then older note
+        return scored
+
+    def __len__(self):
+        return len(self.index)                                  # number of different words
 
 
 # =====================================================================
@@ -612,10 +779,10 @@ if __name__ == "__main__":
     print("=" * 40)
 
     tasks = [
-        {"id": 1, "title": "Order", "priority": "Low"},
-        {"id": 2, "title": "Payment", "priority": "High"},
-        {"id": 3, "title": "Email", "priority": "Medium"},
-        {"id": 4, "title": "Dispatch", "priority": "High"},
+        {"id": 1, "title": "Arrays", "priority": "Low", "hours": 3},
+        {"id": 2, "title": "Linked Lists", "priority": "High", "hours": 2},
+        {"id": 3, "title": "Git basics", "priority": "Medium", "hours": 1},
+        {"id": 4, "title": "Stacks", "priority": "High", "hours": 2},
     ]
 
     deps = [
@@ -628,30 +795,45 @@ if __name__ == "__main__":
     print(plain_order)
     assert plain_order == [1, 3, 2, 4]
 
-    print("\n2. Smart Schedule (min-heap by priority):")
-    smart_order = smart_schedule(tasks, deps)["execution_order"]
-    print(smart_order)
-    assert smart_order == [3, 1, 2, 4]
+    print("\n2. Smart Schedule (min-heap: deadline, then priority):")
+    plan = smart_schedule(tasks, deps)
+    print(plan["execution_order"], "| total hours:", plan["total_hours"])
+    assert plan["execution_order"] == [3, 1, 2, 4]
+    assert plan["total_hours"] == 8
 
-    print("\n3. Cycle Detection (adding 4 -> 1 creates a loop):")
+    print("\n3. Deadlines win over priority:")
+    with_deadlines = [
+        {"id": 1, "title": "Essay", "priority": "Low", "due": "2026-12-08"},
+        {"id": 2, "title": "Quiz prep", "priority": "High", "due": "2026-12-20"},
+    ]
+    order = smart_schedule(with_deadlines, [])["execution_order"]
+    print(order, "(the Low priority essay is due first)")
+    assert order == [1, 2]
+
+    print("\n4. Critical Path (longest prerequisite chain):")
+    critical = critical_path(tasks, deps)
+    print(critical)
+    assert critical == {"path": [1, 2, 4], "hours": 7.0}
+
+    print("\n5. Cycle Detection (adding 4 -> 1 creates a loop):")
     try:
         smart_schedule(tasks, deps + [{"before": 4, "after": 1}])
     except CircularDependencyError as error:
         print("Caught:", error)
-        print("Blocked tasks:", error.blocked_task_ids)
+        print("Blocked topics:", error.blocked_task_ids)
         assert sorted(error.blocked_task_ids) == [1, 2, 4]
     else:
         raise AssertionError("The cycle was not detected")
 
-    print("\n4. Linked List:")
+    print("\n6. Linked List:")
     history = ActivityLinkedList()
-    history.append({"action": "Created Task 1"})
-    history.append({"action": "Completed Task 1"})
+    history.append({"action": "Created Topic 1"})
+    history.append({"action": "Completed Topic 1"})
     print(history.to_list(), "| length:", len(history))
     assert len(history) == 2
-    assert history.to_list()[0]["action"] == "Created Task 1"
+    assert history.to_list()[0]["action"] == "Created Topic 1"
 
-    print("\n5. Binary Search Tree:")
+    print("\n7. Binary Search Tree:")
     tree = TaskBST()
     tree.build_balanced(sorted(tasks, key=lambda task: task["id"]))
     found, path = tree.search_with_path(4)
@@ -662,13 +844,24 @@ if __name__ == "__main__":
     assert [t["id"] for t in tree.inorder()] == [1, 2, 3, 4]
     assert tree.search(99) is None
 
-    print("\n6. Stack:")
+    print("\n8. Inverted Index (note search):")
+    notes_index = InvertedIndex()
+    notes_index.add(1, "Stacks: push and pop. A stack is LIFO. Recursion uses the call stack.")
+    notes_index.add(2, "Scrum sprint planning and Jira boards")
+    notes_index.add(3, "Queues are FIFO, stacks are LIFO")
+    results = notes_index.search("stack LIFO")
+    print("search 'stack LIFO':", results, "| words indexed:", len(notes_index))
+    assert [note_id for note_id, _ in results] == [1]
+    assert notes_index.search("stacks") == [(1, 1), (3, 1)]
+    assert notes_index.search("the") == []
+
+    print("\n9. Stack:")
     stack = ActionStack()
-    stack.push("Added dependency 1 -> 2")
-    stack.push("Added dependency 2 -> 4")
+    stack.push("Added prerequisite 1 -> 2")
+    stack.push("Added prerequisite 2 -> 4")
     undone = stack.pop()
     print("Undo:", undone, "| still on stack:", len(stack))
-    assert undone == "Added dependency 2 -> 4"
+    assert undone == "Added prerequisite 2 -> 4"
     assert len(stack) == 1
 
     print("\nALL DSA SELF-TESTS PASSED!")
